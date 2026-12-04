@@ -263,8 +263,17 @@ deltabook.snapshot.chunk-rows=10000                # entries per sorted chunk
 
 ```java
 public class JdbcSnapshotStore implements SnapshotStore {
-    public String name() { return "jdbc"; }                    // deltabook.snapshot.storage=jdbc
-    public SnapshotWriter begin(StoreSettings settings) { … }  // settings.value("deltabook.snapshot.jdbc.url")
+
+    @Override
+    public String name() {
+        return "jdbc"; // deltabook.snapshot.storage=jdbc
+    }
+
+    @Override
+    public SnapshotWriter begin(StoreSettings settings) {
+        String url = settings.value("deltabook.snapshot.jdbc.url").orElseThrow();
+        return new JdbcSnapshotWriter(url); // writes the rows of a snapshot to a table of that database
+    }
 }
 ```
 
@@ -531,6 +540,7 @@ context for a request-scoped one.
 | `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
+| `deltabook-docs` | checks the listings of this README with the project's Checkstyle rules | not published |
 
 A domain module that only needs the annotations depends on `deltabook-api`.
 
@@ -549,6 +559,8 @@ The build checks, in the `validate` phase, so before anything is compiled:
 - **Checkstyle** (`checkstyle/checkstyle.xml`): the license header of every Java file, the code style (4 spaces,
   120 columns, imports, braces, naming), and the spec-APIs-only rule. The library modules must not import Hibernate,
   Weld, OpenWebBeans, Parsson or SmallRye classes; the tests and the demo may (`checkstyle/suppressions.xml`).
+- **The README's listings** (`deltabook-docs`, a test): every Java listing passes the same Checkstyle rules, checked as
+  a file, a class body or a method body. Every listing fits 120 columns, with no tabs and no trailing whitespace.
 
 The versions are pinned in the root `pom.xml`. `jaxb-runtime`, `commons-codec` and `log4j-api` are pinned to
 patch releases newer than the ones Hibernate (the tests' JPA provider) and POI ask for, because those were the ones in

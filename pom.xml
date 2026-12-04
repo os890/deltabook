@@ -47,6 +47,7 @@
         <module>deltabook-tests-weld</module>
         <module>deltabook-tests-owb</module>
         <module>deltabook-demo</module>
+        <module>deltabook-docs</module>
     </modules>
 
     <properties>
