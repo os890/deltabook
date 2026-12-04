@@ -1,0 +1,177 @@
+/*
+ * Copyright 2026 os890
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.os890.deltabook.cdi;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.excel.ExcelReports;
+import org.os890.deltabook.excel.ReportKind;
+
+/**
+ * The CDI event fired after the transaction of a {@link ChangeCapture} completed (synchronously, in the thread that
+ * completed it): on a commit with the diff and the errors, on a rollback with the errors only. The workbooks are
+ * rendered on demand.
+ *
+ * <pre>{@code
+ * void write(@Observes ChangeReport report) {
+ *     report.writeTo(Path.of("reports"));   // e.g. book-import-added.xlsx, book-import-errors.xlsx
+ * }
+ * }</pre>
+ */
+public final class ChangeReport {
+
+    /** How the transaction completed. */
+    public enum Outcome {
+        COMMITTED,
+        ROLLED_BACK
+    }
+
+    private final String name;
+
+    private final Outcome outcome;
+
+    private final SnapshotDiff diff;
+
+    private final List<ReportError> errors;
+
+    private final boolean closed;
+
+    private final ColumnTags tags;
+
+    private Map<ReportKind, byte[]> workbooks;
+
+    ChangeReport(
+            String name, Outcome outcome, SnapshotDiff diff, List<ReportError> errors, boolean closed, ColumnTags tags) {
+        this.name = name;
+        this.outcome = outcome;
+        this.diff = diff;
+        this.errors = List.copyOf(errors);
+        this.closed = closed;
+        this.tags = tags;
+    }
+
+    /** The name of the business flow. */
+    public String name() {
+        return name;
+    }
+
+    public Outcome outcome() {
+        return outcome;
+    }
+
+    public boolean isCommitted() {
+        return outcome == Outcome.COMMITTED;
+    }
+
+    /** Whether the capture was closed before the transaction completed (otherwise a commit has no diff). */
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /** The diff of a committed, closed capture; empty after a rollback. */
+    public Optional<SnapshotDiff> diff() {
+        return Optional.ofNullable(diff);
+    }
+
+    /** The errors the business code added. */
+    public List<ReportError> errors() {
+        return errors;
+    }
+
+    /** The kinds of reports that have entries, in kind order. */
+    public Set<ReportKind> kinds() {
+        Set<ReportKind> kinds = EnumSet.noneOf(ReportKind.class);
+        for (ReportKind kind : ReportKind.values()) {
+            if (ExcelReports.hasContent(kind, diff, errors)) {
+                kinds.add(kind);
+            }
+        }
+        return kinds;
+    }
+
+    /** True when there is no report: nothing changed (or a rollback) and no errors. */
+    public boolean isEmpty() {
+        return kinds().isEmpty();
+    }
+
+    /** The workbooks of the reports that have entries (rendered once, kept in memory). */
+    public synchronized Map<ReportKind, byte[]> workbooks() {
+        if (workbooks == null) {
+            workbooks = Map.copyOf(ExcelReports.render(diff, errors, tags));
+        }
+        return workbooks;
+    }
+
+    /**
+     * Writes the report of the kind to the stream (not closed), also an empty one.
+     *
+     * @throws IllegalArgumentException for a diff report without a diff
+     */
+    public void write(ReportKind kind, OutputStream out) {
+        ExcelReports.write(kind, diff, errors, tags, out);
+    }
+
+    /**
+     * Writes every report that has entries to the directory (created if missing) as {@code <name>-<kind>.xlsx},
+     * replacing files of the same name; the name is made a safe file name.
+     *
+     * @return the written files, in kind order
+     */
+    public List<Path> writeTo(Path directory) {
+        return writeTo(directory, fileName(name));
+    }
+
+    /** Like {@link #writeTo(Path)}, with the files named {@code <baseName>-<kind>.xlsx}. */
+    public List<Path> writeTo(Path directory, String baseName) {
+        List<Path> files = new ArrayList<>();
+        try {
+            Files.createDirectories(directory);
+            for (ReportKind kind : kinds()) {
+                Path file = directory.resolve(fileName(baseName) + "-" + kind.id() + ".xlsx");
+                try (OutputStream out = Files.newOutputStream(file)) {
+                    write(kind, out);
+                }
+                files.add(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return files;
+    }
+
+    @Override
+    public String toString() {
+        return "ChangeReport[" + name + ", " + outcome + ", " + kinds() + ", " + errors.size() + " errors]";
+    }
+
+    private static String fileName(String name) {
+        String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
+        return safe.isEmpty() ? "report" : safe;
+    }
+}

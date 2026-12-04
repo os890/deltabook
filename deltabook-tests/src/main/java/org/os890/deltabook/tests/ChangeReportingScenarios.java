@@ -1,0 +1,311 @@
+/*
+ * Copyright 2026 os890
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.os890.deltabook.tests;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import jakarta.enterprise.inject.se.SeContainer;
+import jakarta.enterprise.inject.se.SeContainerInitializer;
+import jakarta.persistence.EntityManager;
+
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import org.os890.deltabook.cdi.ChangeCapture;
+import org.os890.deltabook.cdi.ChangeReport;
+import org.os890.deltabook.cdi.ChangeReporting;
+import org.os890.deltabook.core.EntityDiff;
+import org.os890.deltabook.core.Key;
+import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.tests.flow.ImportFailedException;
+import org.os890.deltabook.tests.flow.ReportCollector;
+import org.os890.deltabook.tests.flow.BookData;
+import org.os890.deltabook.tests.flow.BookImport;
+import org.os890.deltabook.tests.infra.Database;
+import org.os890.deltabook.tests.model.Genre;
+
+/**
+ * The scenarios of the CDI integration, run by every CDI container module (one container per test, booted by {@link
+ * SeContainerInitializer}, i.e. by whichever implementation is on the class path).
+ */
+public abstract class ChangeReportingScenarios {
+
+    private static final List<BookData> INITIAL = List.of(
+            BookData.of(1, "one", "10.50", "A"), BookData.of(2, "two", "20", "A"), BookData.of(3, "three", "30", "B"));
+
+    private SeContainer container;
+
+    private ReportCollector collector;
+
+    private BookImport bookImport;
+
+    /** A part of the name of the container's {@code BeanManager} class ({@code weld}, {@code webbeans}). */
+    protected abstract String expectedContainer();
+
+    @BeforeEach
+    void boot() {
+        container = SeContainerInitializer.newInstance().initialize();
+        collector = bean(ReportCollector.class);
+        bookImport = bean(BookImport.class);
+    }
+
+    @AfterEach
+    void shutdown() {
+        container.close();
+    }
+
+    @Test
+    void runsOnTheExpectedContainer() {
+        assertThat(container.getBeanManager().getClass().getName()).containsIgnoringCase(expectedContainer());
+    }
+
+    @Test
+    void theFirstImportReportsAddedEntriesAfterTheCommit() throws IOException {
+        int reportsBeforeTheCommit = bookImport.run(INITIAL, collector::count);
+
+        assertThat(reportsBeforeTheCommit).isZero();
+        ChangeReport report = single();
+        assertThat(report.name()).isEqualTo("book-import");
+        assertThat(report.outcome()).isEqualTo(ChangeReport.Outcome.COMMITTED);
+        assertThat(report.kinds()).containsExactly(ReportKind.ADDED);
+        assertThat(report.diff().orElseThrow().counts())
+                .containsExactly(new SnapshotDiff.Counts("Genre", 2, 0, 0), new SnapshotDiff.Counts("Book", 3, 0, 0));
+        try (Workbook workbook = read(report.workbooks().get(ReportKind.ADDED))) {
+            assertThat(cells(workbook.getSheet("contents")))
+                    .containsExactly(
+                            List.of("sheet", "entity", "entries"),
+                            List.of("Genre", "Genre", "2"),
+                            List.of("Book", "Book", "3"));
+            assertThat(cells(workbook.getSheet("Book")))
+                    .containsExactly(
+                            List.of("id", "name", "price", "genre"),
+                            List.of("BOOK_ID", "BOOK_NAME", "BOOK_PRICE", "BOOK_GENRE"),
+                            List.of("1", "one", "10.5", "A"),
+                            List.of("2", "two", "20", "A"),
+                            List.of("3", "three", "30", "B"));
+        }
+    }
+
+    @Test
+    void theSecondImportReportsAddedUpdatedAndRemovedEntries(@TempDir Path directory) throws IOException {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        bookImport.run(
+                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                collector::count);
+
+        ChangeReport report = single();
+        assertThat(report.kinds()).containsExactly(ReportKind.ADDED, ReportKind.UPDATED, ReportKind.REMOVED);
+        EntityDiff books = report.diff().orElseThrow().entity("Book").orElseThrow();
+        assertThat(books.added()).extracting(row -> row.key()).containsExactly(Key.of("4"));
+        assertThat(books.removed()).extracting(row -> row.key()).containsExactly(Key.of("3"));
+        assertThat(books.updated()).singleElement().satisfies(row -> {
+            assertThat(row.key()).isEqualTo(Key.of("2"));
+            assertThat(row.changedColumns()).containsExactly(2);
+        });
+        assertThat(report.diff().orElseThrow().entity("Genre").orElseThrow().isEmpty()).isTrue();
+        try (Workbook workbook = read(report.workbooks().get(ReportKind.UPDATED))) {
+            Sheet sheet = workbook.getSheet("Book");
+            assertThat(cells(sheet))
+                    .containsExactly(
+                            List.of("row", "id", "name", "price", "genre"),
+                            List.of("", "BOOK_ID", "BOOK_NAME", "BOOK_PRICE", "BOOK_GENRE"),
+                            List.of("old", "2", "two", "20", "A"),
+                            List.of("new", "2", "two", "25", "A"));
+            assertThat(sheet.getRow(3).getCell(3).getCellStyle().getFillForegroundColor())
+                    .isEqualTo(IndexedColors.YELLOW.getIndex());
+        }
+
+        List<Path> files = report.writeTo(directory);
+
+        assertThat(files)
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("book-import-added.xlsx", "book-import-updated.xlsx", "book-import-removed.xlsx");
+        assertThat(files).allSatisfy(file -> assertThat(Files.size(file)).isPositive());
+    }
+
+    @Test
+    void aRollbackReportsOnlyTheErrors() throws IOException {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        assertThatThrownBy(() -> bookImport.run(
+                        List.of(BookData.of(1, "one", "11", "A"), BookData.of(2, "two", "-5", "A")), collector::count))
+                .isInstanceOf(ImportFailedException.class);
+
+        ChangeReport report = single();
+        assertThat(report.outcome()).isEqualTo(ChangeReport.Outcome.ROLLED_BACK);
+        assertThat(report.diff()).isEmpty();
+        assertThat(report.kinds()).containsExactly(ReportKind.ERRORS);
+        assertThat(report.errors())
+                .containsExactly(ReportError.of("the price must not be negative")
+                        .on("Book", 2L)
+                        .at("price")
+                        .with("delivered", "-5"));
+        try (Workbook workbook = read(report.workbooks().get(ReportKind.ERRORS))) {
+            assertThat(cells(workbook.getSheet("errors")))
+                    .containsExactly(
+                            List.of("entity", "key", "field", "message", "delivered"),
+                            List.of("Book", "2", "price", "the price must not be negative", "-5"));
+        }
+        assertThat(bookCount()).isEqualTo(3);
+    }
+
+    @Test
+    void errorsOfACommittedFlowAreReportedWithTheDiff() {
+        bookImport.runLenient(List.of(BookData.of(1, "one", "1", "A"), BookData.of(2, "two", "-1", "A")));
+
+        ChangeReport report = single();
+        assertThat(report.isCommitted()).isTrue();
+        assertThat(report.kinds()).containsExactly(ReportKind.ADDED, ReportKind.ERRORS);
+        assertThat(report.workbooks()).containsOnlyKeys(ReportKind.ADDED, ReportKind.ERRORS);
+    }
+
+    @Test
+    void aFilteredCaptureReportsOnlyTheFilteredEntries() {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        bookImport.runForGenre("A", List.of(BookData.of(1, "one", "12", "A"), BookData.of(5, "five", "50", "A")));
+
+        ChangeReport report = single();
+        assertThat(report.name()).isEqualTo("import-A");
+        EntityDiff books = report.diff().orElseThrow().entity("Book").orElseThrow();
+        assertThat(books.added()).extracting(row -> row.key()).containsExactly(Key.of("5"));
+        assertThat(books.updated()).extracting(row -> row.key()).containsExactly(Key.of("1"));
+        assertThat(books.removed()).extracting(row -> row.key()).containsExactly(Key.of("2"));
+        assertThat(bookCount()).isEqualTo(3);
+    }
+
+    @Test
+    void notReportedChangesGiveNoDiff() {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        assertThat(bookImport.touchOnly()).isTrue();
+
+        assertThat(single().isEmpty()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("try") // the captures are only opened and closed
+    void anEntityManagerAndATransactionOfTheApplicationsOwn() {
+        ChangeReporting reporting = bean(ChangeReporting.class);
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            entityManager.getTransaction().begin();
+            try (ChangeCapture capture = reporting.capture(entityManager, "manual")) {
+                entityManager.persist(new Genre("M", "manual"));
+            }
+            assertThat(collector.reports()).isEmpty();
+            entityManager.getTransaction().commit();
+
+            entityManager.getTransaction().begin();
+            try (ChangeCapture capture = reporting.capture(entityManager, "rolled back")) {
+                entityManager.persist(new Genre("R", "rolled back"));
+            }
+            entityManager.getTransaction().rollback();
+        }
+
+        assertThat(collector.reports()).hasSize(2);
+        ChangeReport manual = collector.reports().get(0);
+        assertThat(manual.name()).isEqualTo("manual");
+        assertThat(manual.diff().orElseThrow().entity("Genre").orElseThrow().added())
+                .extracting(row -> row.key())
+                .containsExactly(Key.of("M"));
+        ChangeReport rolledBack = collector.reports().get(1);
+        assertThat(rolledBack.outcome()).isEqualTo(ChangeReport.Outcome.ROLLED_BACK);
+        assertThat(rolledBack.isEmpty()).isTrue();
+    }
+
+    @Test
+    void aCaptureNeedsATransaction() {
+        ChangeReporting reporting = bean(ChangeReporting.class);
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            assertThatThrownBy(() -> reporting.capture(entityManager, "no transaction"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("needs an active transaction");
+        }
+    }
+
+    @Test
+    void aFailingObserverDoesNotUndoTheCommit() {
+        collector.failing(true);
+
+        bookImport.run(INITIAL, collector::count);
+
+        assertThat(collector.reports()).hasSize(1);
+        assertThat(bookCount()).isEqualTo(3);
+    }
+
+    @Test
+    void anUnclosedCaptureReportsTheErrorsButNoDiff() {
+        bookImport.runWithoutClosing(INITIAL);
+
+        ChangeReport report = single();
+        assertThat(report.isCommitted()).isTrue();
+        assertThat(report.isClosed()).isFalse();
+        assertThat(report.diff()).isEmpty();
+        assertThat(report.kinds()).containsExactly(ReportKind.ERRORS);
+    }
+
+    protected <T> T bean(Class<T> type) {
+        return container.select(type).get();
+    }
+
+    private ChangeReport single() {
+        assertThat(collector.reports()).hasSize(1);
+        return collector.reports().getFirst();
+    }
+
+    private long bookCount() {
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            return entityManager
+                    .createQuery("select count(t) from Book t", Long.class)
+                    .getSingleResult();
+        }
+    }
+
+    private static Workbook read(byte[] bytes) throws IOException {
+        return new XSSFWorkbook(new ByteArrayInputStream(bytes));
+    }
+
+    private static List<List<String>> cells(Sheet sheet) {
+        List<List<String>> rows = new ArrayList<>();
+        sheet.forEach(row -> {
+            List<String> values = new ArrayList<>();
+            row.forEach(cell -> values.add(cell.getStringCellValue()));
+            rows.add(values);
+        });
+        return rows;
+    }
+
+}

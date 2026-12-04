@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 os890
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_2.xsd"
+             version="3.2">
+
+    <persistence-unit name="model" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.core.model.Genre</class>
+        <class>org.os890.deltabook.core.model.Book</class>
+        <class>org.os890.deltabook.core.model.Validity</class>
+        <class>org.os890.deltabook.core.model.Assignment</class>
+        <class>org.os890.deltabook.core.model.Rate</class>
+        <class>org.os890.deltabook.core.model.Holiday</class>
+        <class>org.os890.deltabook.core.model.Product</class>
+        <class>org.os890.deltabook.core.model.Service</class>
+        <class>org.os890.deltabook.core.model.Bundle</class>
+        <class>org.os890.deltabook.core.model.Note</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+        </properties>
+    </persistence-unit>
+
+    <persistence-unit name="cycle" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.core.cycle.Left</class>
+        <class>org.os890.deltabook.core.cycle.Right</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+        </properties>
+    </persistence-unit>
+</persistence>

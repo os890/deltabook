@@ -1,0 +1,128 @@
+/*
+ * Copyright 2026 os890
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.os890.deltabook.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
+
+/**
+ * The difference of two snapshots per entity: added (only after), removed (only before), updated (both, different
+ * values).
+ *
+ * @param entities one diff per entity, in the order of the snapshots
+ */
+public record SnapshotDiff(List<EntityDiff> entities) {
+
+    /** Added, updated and removed entries of one entity. */
+    public record Counts(String entity, int added, int updated, int removed) {}
+
+    public SnapshotDiff {
+        entities = List.copyOf(entities);
+    }
+
+    /**
+     * Compares two snapshots; an entity missing in one snapshot counts as empty there.
+     *
+     * @throws IllegalArgumentException when an entity has different columns in the two snapshots
+     */
+    public static SnapshotDiff of(Snapshot before, Snapshot after) {
+        Map<String, SnapshotTable> beforeTables = new LinkedHashMap<>();
+        before.tables().forEach(table -> beforeTables.put(table.entity(), table));
+        List<EntityDiff> diffs = new ArrayList<>();
+        for (SnapshotTable afterTable : after.tables()) {
+            SnapshotTable beforeTable = beforeTables.remove(afterTable.entity());
+            if (beforeTable != null && !beforeTable.columns().equals(afterTable.columns())) {
+                throw new IllegalArgumentException(afterTable.entity() + ": the columns differ between the snapshots");
+            }
+            diffs.add(diff(
+                    afterTable.entity(),
+                    afterTable.columns(),
+                    beforeTable == null ? new TreeMap<>() : beforeTable.rows(),
+                    afterTable.rows()));
+        }
+        beforeTables
+                .values()
+                .forEach(table -> diffs.add(diff(table.entity(), table.columns(), table.rows(), new TreeMap<>())));
+        return new SnapshotDiff(diffs);
+    }
+
+    private static EntityDiff diff(
+            String entity, List<Column> columns, SortedMap<Key, List<String>> before, SortedMap<Key, List<String>> after) {
+        List<Row> added = new ArrayList<>();
+        List<Row> removed = new ArrayList<>();
+        List<UpdatedRow> updated = new ArrayList<>();
+        after.forEach((key, values) -> {
+            List<String> old = before.get(key);
+            if (old == null) {
+                added.add(new Row(key, values));
+            } else if (!old.equals(values)) {
+                List<Integer> changed = new ArrayList<>();
+                for (int i = 0; i < values.size(); i++) {
+                    if (!values.get(i).equals(old.get(i))) {
+                        changed.add(i);
+                    }
+                }
+                updated.add(new UpdatedRow(key, old, values, changed));
+            }
+        });
+        before.forEach((key, values) -> {
+            if (!after.containsKey(key)) {
+                removed.add(new Row(key, values));
+            }
+        });
+        return new EntityDiff(entity, columns, added, removed, updated);
+    }
+
+    /** True when nothing changed. */
+    public boolean isEmpty() {
+        return entities.stream().allMatch(EntityDiff::isEmpty);
+    }
+
+    /** True when at least one entity has added entries. */
+    public boolean hasAdded() {
+        return entities.stream().anyMatch(diff -> !diff.added().isEmpty());
+    }
+
+    /** True when at least one entity has updated entries. */
+    public boolean hasUpdated() {
+        return entities.stream().anyMatch(diff -> !diff.updated().isEmpty());
+    }
+
+    /** True when at least one entity has removed entries. */
+    public boolean hasRemoved() {
+        return entities.stream().anyMatch(diff -> !diff.removed().isEmpty());
+    }
+
+    /** The diff of the entity with the given report name, if the snapshots had it. */
+    public java.util.Optional<EntityDiff> entity(String name) {
+        return entities.stream().filter(diff -> diff.entity().equals(name)).findFirst();
+    }
+
+    /** Counts per entity, in entity order. */
+    public List<Counts> counts() {
+        return entities.stream()
+                .map(diff -> new Counts(
+                        diff.entity(),
+                        diff.added().size(),
+                        diff.updated().size(),
+                        diff.removed().size()))
+                .toList();
+    }
+}
