@@ -115,6 +115,57 @@ public record SnapshotDiff(List<EntityDiff> entities) {
         return entities.stream().filter(diff -> diff.entity().equals(name)).findFirst();
     }
 
+    /**
+     * The diff as stable text (for logs and golden-text tests): per entity with changes a line {@code Entity: 1 added,
+     * 1 updated, 1 removed} (only the kinds with entries), then one line per entry in key order: {@code + key:
+     * column=value, …} (added), {@code ~ key: column old -> new, …} (updated, only the changed columns), {@code - key:
+     * column=value, …} (removed); {@code no changes} for an empty diff.
+     */
+    public String toText() {
+        if (isEmpty()) {
+            return "no changes";
+        }
+        StringBuilder text = new StringBuilder();
+        for (EntityDiff entity : entities) {
+            if (entity.isEmpty()) {
+                continue;
+            }
+            List<String> counts = new ArrayList<>();
+            if (!entity.added().isEmpty()) {
+                counts.add(entity.added().size() + " added");
+            }
+            if (!entity.updated().isEmpty()) {
+                counts.add(entity.updated().size() + " updated");
+            }
+            if (!entity.removed().isEmpty()) {
+                counts.add(entity.removed().size() + " removed");
+            }
+            if (!text.isEmpty()) {
+                text.append('\n');
+            }
+            text.append(entity.entity()).append(": ").append(String.join(", ", counts));
+            entity.added().forEach(row -> text.append("\n  + ").append(row.key()).append(": ").append(values(entity, row)));
+            for (UpdatedRow row : entity.updated()) {
+                List<String> changes = new ArrayList<>();
+                for (int column : row.changedColumns()) {
+                    changes.add(entity.columns().get(column).name() + " " + row.oldValues().get(column) + " -> "
+                            + row.newValues().get(column));
+                }
+                text.append("\n  ~ ").append(row.key()).append(": ").append(String.join(", ", changes));
+            }
+            entity.removed().forEach(row -> text.append("\n  - ").append(row.key()).append(": ").append(values(entity, row)));
+        }
+        return text.toString();
+    }
+
+    private static String values(EntityDiff entity, Row row) {
+        List<String> values = new ArrayList<>();
+        for (int i = 0; i < row.values().size(); i++) {
+            values.add(entity.columns().get(i).name() + "=" + row.values().get(i));
+        }
+        return String.join(", ", values);
+    }
+
     /** Counts per entity, in entity order. */
     public List<Counts> counts() {
         return entities.stream()

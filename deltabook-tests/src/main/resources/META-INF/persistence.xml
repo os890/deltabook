@@ -31,4 +31,27 @@
             <property name="hibernate.auto_quote_keyword" value="true"/>
         </properties>
     </persistence-unit>
+
+    <!-- JTA (Geronimo); the data source and the JTA platform are handed in by JtaPersistence, the schema is created
+         through the resource-local unit -->
+    <persistence-unit name="deltabook-jta" transaction-type="JTA">
+        <class>org.os890.deltabook.tests.model.Genre</class>
+        <class>org.os890.deltabook.tests.model.Book</class>
+        <class>org.os890.deltabook.tests.model.Note</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+        </properties>
+    </persistence-unit>
+
+    <persistence-unit name="deltabook-broken" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.tests.broken.BrokenBook</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+        </properties>
+    </persistence-unit>
 </persistence>

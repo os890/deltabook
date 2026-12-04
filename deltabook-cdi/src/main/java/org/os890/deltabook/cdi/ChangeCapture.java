@@ -21,13 +21,9 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import jakarta.persistence.EntityManager;
 
-import org.hibernate.engine.spi.SessionImplementor;
-import org.hibernate.resource.transaction.spi.TransactionStatus;
-
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.Snapshot;
 import org.os890.deltabook.core.SnapshotDiff;
-import org.os890.deltabook.core.HibernateSessions;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.SnapshotModel;
 import org.os890.deltabook.core.Snapshots;
@@ -58,6 +54,8 @@ public final class ChangeCapture implements AutoCloseable {
 
     private final SnapshotFilter filter;
 
+    private final TransactionBinding transaction;
+
     private final List<ReportError> errors = new CopyOnWriteArrayList<>();
 
     private volatile State state = State.OPEN;
@@ -66,11 +64,17 @@ public final class ChangeCapture implements AutoCloseable {
 
     private SnapshotDiff diff;
 
-    ChangeCapture(String name, EntityManager entityManager, SnapshotModel model, SnapshotFilter filter) {
+    ChangeCapture(
+            String name,
+            EntityManager entityManager,
+            SnapshotModel model,
+            SnapshotFilter filter,
+            TransactionBinding transaction) {
         this.name = name;
         this.entityManager = entityManager;
         this.model = model;
         this.filter = filter;
+        this.transaction = transaction;
         this.before = Snapshots.take(entityManager, model, filter);
     }
 
@@ -121,7 +125,7 @@ public final class ChangeCapture implements AutoCloseable {
         state = State.CLOSED;
         Snapshot first = before;
         before = null;
-        if (usable()) {
+        if (transaction.usable()) {
             diff = SnapshotDiff.of(first, Snapshots.take(entityManager, model, filter));
         }
     }
@@ -138,16 +142,5 @@ public final class ChangeCapture implements AutoCloseable {
                 List.copyOf(errors),
                 closed,
                 tags);
-    }
-
-    /** Whether the transaction is still active and not marked for rollback. */
-    private boolean usable() {
-        SessionImplementor session = HibernateSessions.of(entityManager);
-        if (!session.isOpen() || !session.isTransactionInProgress()) {
-            return false;
-        }
-        TransactionStatus status =
-                session.getTransactionCoordinator().getTransactionDriverControl().getStatus();
-        return status != TransactionStatus.MARKED_ROLLBACK;
     }
 }

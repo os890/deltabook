@@ -55,6 +55,10 @@ public class Genre {
         return code;
     }
 
+    public String getName() {
+        return name;
+    }
+
     public void setName(String name) {
         this.name = name;
     }

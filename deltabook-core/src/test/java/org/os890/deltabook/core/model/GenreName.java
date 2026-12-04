@@ -17,13 +17,13 @@ package org.os890.deltabook.core.model;
 
 import org.os890.deltabook.api.ReportConverter;
 
-/** A reference: gets the loaded genre (also of a lazy reference). */
+/** A reference: gets the referenced genre (possibly a provider's proxy: through its getters). */
 class GenreName implements ReportConverter<Genre> {
 
     private GenreName() {}
 
     @Override
     public String toReport(Genre genre) {
-        return genre == null ? "-" : genre.code + " (" + genre.name + ")";
+        return genre == null ? "-" : genre.getCode() + " (" + genre.getName() + ")";
     }
 }

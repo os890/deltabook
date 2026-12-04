@@ -54,6 +54,20 @@ class SnapshotDiffTest {
     }
 
     @Test
+    void aStableText() {
+        Snapshot before = new Snapshot(List.of(table("A", Map.of("1", "one", "2", "two", "3", "three"))));
+        Snapshot after = new Snapshot(List.of(table("A", Map.of("1", "one", "2", "TWO", "10", "ten"))));
+
+        assertThat(SnapshotDiff.of(before, after).toText())
+                .isEqualTo("""
+                        A: 1 added, 1 updated, 1 removed
+                          + 10: id=10, name=ten
+                          ~ 2: name two -> TWO
+                          - 3: id=3, name=three""");
+        assertThat(SnapshotDiff.of(before, before).toText()).isEqualTo("no changes");
+    }
+
+    @Test
     void equalSnapshotsHaveNoDiff() {
         Snapshot snapshot = new Snapshot(List.of(table("A", Map.of("1", "one"))));
         assertThat(SnapshotDiff.of(snapshot, snapshot).isEmpty()).isTrue();

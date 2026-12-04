@@ -29,8 +29,8 @@
     <name>deltabook :: CDI</name>
     <description>
         The CDI integration: ChangeReporting captures the changes of a business flow, the ChangeReport event follows
-        the completion of its transaction. Portable CDI 4.1 (Weld, OpenWebBeans) and Hibernate; the tests are in
-        deltabook-tests-weld and deltabook-tests-owb.
+        the completion of its transaction. Spec APIs only (CDI 4.1, JPA 3.2, JTA 2.0): any CDI container and JPA
+        provider; tested with Weld, OpenWebBeans and Hibernate in deltabook-tests-weld and deltabook-tests-owb.
     </description>
 
     <dependencies>
@@ -56,11 +56,6 @@
         <dependency>
             <groupId>jakarta.transaction</groupId>
             <artifactId>jakarta.transaction-api</artifactId>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.hibernate.orm</groupId>
-            <artifactId>hibernate-core</artifactId>
             <scope>provided</scope>
         </dependency>
     </dependencies>

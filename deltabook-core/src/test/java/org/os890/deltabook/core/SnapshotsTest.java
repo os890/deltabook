@@ -21,10 +21,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
-import org.hibernate.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -107,11 +107,14 @@ class SnapshotsTest {
             book.setPrice(new BigDecimal("99"));
             book.touch();
             entityManager.persist(new Book(11L, "eleven", BigDecimal.ONE, null, null));
-            int managed = managedEntities(entityManager);
+            Book ten = entityManager.getReference(Book.class, 10L);
+            Genre genreB = entityManager.getReference(Genre.class, genreId("B"));
 
             Snapshot snapshot = Snapshots.take(entityManager, model);
 
-            assertThat(managedEntities(entityManager)).isEqualTo(managed);
+            // a projection: the references stay unloaded (but genre A: the converter of Offer.genre gets it)
+            assertThat(factory.getPersistenceUnitUtil().isLoaded(ten)).isFalse();
+            assertThat(factory.getPersistenceUnitUtil().isLoaded(genreB)).isFalse();
             assertThat(entityManager.contains(book)).isTrue();
             return snapshot.lines().filter(line -> line.startsWith("Book|")).toList();
         });
@@ -138,7 +141,83 @@ class SnapshotsTest {
     }
 
     @Test
-    void largeTablesAreReadInChunks() {
+    void aCriteriaRestrictionLetsTheDatabaseReadOnlyTheMatchingEntries() {
+        List<Long> loaded = new java.util.ArrayList<>();
+        SnapshotFilter filter = SnapshotFilter.<Book>where(
+                        Book.class, (builder, book) -> builder.equal(book.get("genre").get("code"), "A"))
+                .and(SnapshotFilter.of(Book.class, book -> loaded.add(book.getId())));
+
+        Snapshot snapshot = inTransaction(entityManager -> Snapshots.take(entityManager, model, filter));
+
+        assertThat(loaded).containsExactly(10L);
+        assertThat(snapshot.lines().filter(line -> line.startsWith("Genre") || line.startsWith("Book")))
+                .containsExactly(
+                        "Genre|A|A|Genre A",
+                        "Genre|B|B|Genre B",
+                        "Book|10|10|ten|10.5|2026-01-01|open|A|DRAFT");
+    }
+
+    @Test
+    void jpqlConditionsWithParametersAreCombined() {
+        SnapshotFilter filter = SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "B"))
+                .and(SnapshotFilter.where(Book.class, "e.price < :max and e.genre.code = :code", Map.of(
+                        "max", new BigDecimal("100"), "code", "B")));
+
+        Snapshot snapshot = inTransaction(entityManager -> Snapshots.take(entityManager, model, filter));
+
+        assertThat(snapshot.lines().filter(line -> line.startsWith("Book|")))
+                .containsExactly("Book|9|9|nine|9|-|-|B|DRAFT");
+    }
+
+    @Test
+    void aRestrictionOfASuperClassAppliesToTheTablesOfItsSubclasses() {
+        SnapshotFilter filter = SnapshotFilter.where(Product.class, "e.label <> 'plain'");
+
+        Snapshot snapshot = inTransaction(entityManager -> Snapshots.take(entityManager, model, filter));
+
+        assertThat(snapshot.lines().filter(line -> line.startsWith("Product|") || line.startsWith("Bundle|")))
+                .containsExactly("Product|2|2|service", "Bundle|3|3|bundle|4");
+    }
+
+    @Test
+    void misusedRestrictionsFail() {
+        assertThatThrownBy(() -> inTransaction(entityManager ->
+                        Snapshots.take(entityManager, model, SnapshotFilter.where(Service.class, "e.hours = '9-17'"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("the query restriction of org.os890.deltabook.core.model.Service applies to no table");
+        assertThatThrownBy(() -> inTransaction(entityManager -> Snapshots.take(
+                        entityManager,
+                        model,
+                        SnapshotFilter.where(Book.class, "e.id > 0")
+                                .and(SnapshotFilter.<Book>where(
+                                        Book.class, (builder, book) -> builder.isNotNull(book.get("id")))))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Book: its query restrictions mix Criteria restrictions and JPQL conditions; use one kind per table");
+        assertThatThrownBy(() -> inTransaction(entityManager -> Snapshots.take(
+                        entityManager,
+                        model,
+                        SnapshotFilter.where(Book.class, "e.name = :name", Map.of("name", "nine"))
+                                .and(SnapshotFilter.where(Book.class, "e.name <> :name", Map.of("name", "ten"))))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Book: the query parameter name has two different values");
+    }
+
+    @Test
+    void aJavaFilterLoadsTheEntitiesOfTheTablesItTests() {
+        inTransaction(entityManager -> {
+            Book ten = entityManager.getReference(Book.class, 10L);
+            Holiday christmas = entityManager.getReference(Holiday.class, LocalDate.of(2026, 12, 25));
+
+            Snapshots.take(entityManager, model, SnapshotFilter.of(Book.class, book -> true));
+
+            assertThat(factory.getPersistenceUnitUtil().isLoaded(ten)).isTrue();
+            assertThat(factory.getPersistenceUnitUtil().isLoaded(christmas)).isFalse();
+            return null;
+        });
+    }
+
+    @Test
+    void manyEntries() {
         Jpa.inTransaction(factory, entityManager -> {
             Genre genre = entityManager
                     .createQuery("select g from Genre g where g.code = 'A'", Genre.class)
@@ -149,7 +228,7 @@ class SnapshotsTest {
         });
 
         Snapshot snapshot = inTransaction(entityManager -> Snapshots.take(
-                entityManager, model, SnapshotFilter.of(Book.class, book -> book.getGenre() != null), 7));
+                entityManager, model, SnapshotFilter.of(Book.class, book -> book.getGenre() != null)));
 
         assertThat(snapshot.lines().filter(line -> line.startsWith("Book|"))).hasSize(52);
         assertThat(snapshot.lines()).contains("Book|149|149|t149|149|-|-|A|DRAFT");
@@ -165,12 +244,13 @@ class SnapshotsTest {
                 .hasMessage("Genre: two entries with the key A");
     }
 
-    private static int managedEntities(EntityManager entityManager) {
-        return entityManager
-                .unwrap(Session.class)
-                .unwrap(org.hibernate.engine.spi.SessionImplementor.class)
-                .getPersistenceContext()
-                .getNumberOfManagedEntities();
+    private Long genreId(String code) {
+        try (EntityManager entityManager = factory.createEntityManager()) {
+            return entityManager
+                    .createQuery("select g.id from Genre g where g.code = :code", Long.class)
+                    .setParameter("code", code)
+                    .getSingleResult();
+        }
     }
 
     private <T> T inTransaction(java.util.function.Function<EntityManager, T> work) {

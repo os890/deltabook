@@ -42,6 +42,7 @@
         <module>deltabook-core</module>
         <module>deltabook-excel</module>
         <module>deltabook-cdi</module>
+        <module>deltabook-assertj</module>
         <module>deltabook-tests</module>
         <module>deltabook-tests-weld</module>
         <module>deltabook-tests-owb</module>
@@ -66,6 +67,9 @@
         <openwebbeans.version>4.1.0</openwebbeans.version>
         <poi.version>5.5.1</poi.version>
         <h2.version>2.4.240</h2.version>
+        <!-- the JTA transaction manager of the tests (Jakarta namespace) -->
+        <geronimo-transaction.version>4.0.0</geronimo-transaction.version>
+        <resource-api.version>2.1.0</resource-api.version>
         <!-- Hibernate 7.4.13 asks for 4.0.7; 4.0.9 is the patch release available in the local repository -->
         <jaxb-runtime.version>4.0.9</jaxb-runtime.version>
         <!-- POI 5.5.1 asks for 1.20.0 and 2.24.3; the newer releases available in the local repository -->
@@ -108,6 +112,11 @@
             <dependency>
                 <groupId>org.os890.deltabook</groupId>
                 <artifactId>deltabook-cdi</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-assertj</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -180,6 +189,16 @@
                 <groupId>org.apache.poi</groupId>
                 <artifactId>poi-ooxml</artifactId>
                 <version>${poi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.geronimo.components</groupId>
+                <artifactId>geronimo-transaction</artifactId>
+                <version>${geronimo-transaction.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>jakarta.resource</groupId>
+                <artifactId>jakarta.resource-api</artifactId>
+                <version>${resource-api.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.h2database</groupId>

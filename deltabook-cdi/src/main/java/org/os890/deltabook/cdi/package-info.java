@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 /**
- * The CDI integration (portable: Weld and OpenWebBeans; Hibernate as JPA provider).
+ * The CDI integration, with the spec APIs only (CDI, JPA, JTA): any CDI container and JPA provider (tested with Weld,
+ * OpenWebBeans and Hibernate).
  *
  * <pre>{@code
  * @Inject ChangeReporting reporting;
@@ -31,8 +32,12 @@
  * }
  * }</pre>
  *
- * <p>The report follows Hibernate's transaction completion (resource-local and JTA alike), not a transactional CDI
- * observer: without a JTA integration of the CDI container (plain Weld SE or OpenWebBeans SE), {@code
- * during = AFTER_SUCCESS} observers are notified immediately, before the commit.
+ * <p>The report follows the completion of the transaction: for JTA through the {@code
+ * TransactionSynchronizationRegistry}; for a JPA resource-local transaction, which has no completion callback, on the
+ * application's signal ({@code reporting.commit(em)}, {@code reporting.rollback(em)}, or {@code reporting.completed(em,
+ * committed)} after its own commit). Transactional CDI observers would not do: without a JTA integration of the
+ * container (plain Weld SE or OpenWebBeans SE), {@code during = AFTER_SUCCESS} observers are notified immediately.
+ *
+ * <p>{@link org.os890.deltabook.cdi.DeltabookExtension} checks the reported entities at startup.
  */
 package org.os890.deltabook.cdi;

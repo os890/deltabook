@@ -15,8 +15,8 @@
  */
 package org.os890.deltabook.tests;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.os890.deltabook.assertj.DeltabookAssertions.assertThat;
+import static org.os890.deltabook.assertj.DeltabookAssertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -40,11 +40,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.os890.deltabook.cdi.ChangeCapture;
 import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.cdi.ChangeReporting;
+import org.os890.deltabook.cdi.DeltabookExtension;
 import org.os890.deltabook.core.EntityDiff;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.tests.broken.BrokenPersistence;
+import org.os890.deltabook.tests.broken.Shouting;
 import org.os890.deltabook.tests.flow.ImportFailedException;
 import org.os890.deltabook.tests.flow.ReportCollector;
 import org.os890.deltabook.tests.flow.BookData;
@@ -79,7 +82,9 @@ public abstract class ChangeReportingScenarios {
 
     @AfterEach
     void shutdown() {
-        container.close();
+        if (container.isRunning()) {
+            container.close();
+        }
     }
 
     @Test
@@ -154,6 +159,38 @@ public abstract class ChangeReportingScenarios {
     }
 
     @Test
+    void theReportsOfAFlowInAssertions() {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        bookImport.run(
+                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                collector::count);
+        assertThatThrownBy(() -> bookImport.run(List.of(BookData.of(1, "one", "-1", "A")), collector::count))
+                .isInstanceOf(ImportFailedException.class);
+
+        assertThat(collector.reports().get(0))
+                .hasName("book-import")
+                .isCommitted()
+                .hasNoErrors()
+                .hasKinds(ReportKind.ADDED, ReportKind.UPDATED, ReportKind.REMOVED)
+                .diff()
+                .hasText("""
+                        Book: 1 added, 1 updated, 1 removed
+                          + 4: id=4, name=four, price=40, genre=B
+                          ~ 2: price 20 -> 25
+                          - 3: id=3, name=three, price=30, genre=B
+                        """)
+                .entity("Book")
+                .updated("2")
+                .hasChangedColumns("price");
+        assertThat(collector.reports().get(1))
+                .isRolledBack()
+                .hasKinds(ReportKind.ERRORS)
+                .hasErrors("the price must not be negative");
+    }
+
+    @Test
     void aRollbackReportsOnlyTheErrors() throws IOException {
         bookImport.run(INITIAL, collector::count);
         collector.clear();
@@ -207,6 +244,22 @@ public abstract class ChangeReportingScenarios {
     }
 
     @Test
+    void aQueryRestrictedCaptureReportsOnlyTheMatchingEntries() {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        bookImport.runForGenreByQuery(
+                "A", List.of(BookData.of(1, "one", "12", "A"), BookData.of(5, "five", "50", "A")));
+
+        ChangeReport report = single();
+        assertThat(report.name()).isEqualTo("query-import-A");
+        EntityDiff books = report.diff().orElseThrow().entity("Book").orElseThrow();
+        assertThat(books.added()).extracting(row -> row.key()).containsExactly(Key.of("5"));
+        assertThat(books.updated()).extracting(row -> row.key()).containsExactly(Key.of("1"));
+        assertThat(books.removed()).extracting(row -> row.key()).containsExactly(Key.of("2"));
+    }
+
+    @Test
     void notReportedChangesGiveNoDiff() {
         bookImport.run(INITIAL, collector::count);
         collector.clear();
@@ -226,13 +279,13 @@ public abstract class ChangeReportingScenarios {
                 entityManager.persist(new Genre("M", "manual"));
             }
             assertThat(collector.reports()).isEmpty();
-            entityManager.getTransaction().commit();
+            reporting.commit(entityManager);
 
             entityManager.getTransaction().begin();
             try (ChangeCapture capture = reporting.capture(entityManager, "rolled back")) {
                 entityManager.persist(new Genre("R", "rolled back"));
             }
-            entityManager.getTransaction().rollback();
+            reporting.rollback(entityManager);
         }
 
         assertThat(collector.reports()).hasSize(2);
@@ -244,6 +297,25 @@ public abstract class ChangeReportingScenarios {
         ChangeReport rolledBack = collector.reports().get(1);
         assertThat(rolledBack.outcome()).isEqualTo(ChangeReport.Outcome.ROLLED_BACK);
         assertThat(rolledBack.isEmpty()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("try") // the capture is only opened and closed
+    void aResourceLocalTransactionReportsOnTheApplicationsSignal() {
+        ChangeReporting reporting = bean(ChangeReporting.class);
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            entityManager.getTransaction().begin();
+            try (ChangeCapture capture = reporting.capture(entityManager, "signal")) {
+                entityManager.persist(new Genre("S", "signal"));
+            }
+            entityManager.getTransaction().commit();
+            assertThat(collector.reports()).isEmpty();
+
+            assertThat(reporting.completed(entityManager, true)).isEqualTo(1);
+            assertThat(reporting.completed(entityManager, true)).isZero();
+        }
+        assertThat(single().name()).isEqualTo("signal");
+        assertThat(single().isCommitted()).isTrue();
     }
 
     @Test
@@ -275,6 +347,66 @@ public abstract class ChangeReportingScenarios {
         assertThat(report.isClosed()).isFalse();
         assertThat(report.diff()).isEmpty();
         assertThat(report.kinds()).containsExactly(ReportKind.ERRORS);
+    }
+
+    @Test
+    void unsupportedEntitiesFailTheStartup() {
+        List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Logger log = java.util.logging.Logger.getLogger(DeltabookExtension.class.getName());
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                logged.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        log.addHandler(handler);
+        try {
+            assertThatThrownBy(() -> ownContainer().addBeanClasses(BrokenPersistence.class).initialize().close())
+                    .isInstanceOf(jakarta.enterprise.inject.spi.DeploymentException.class);
+        } finally {
+            log.removeHandler(handler);
+        }
+        assertThat(logged)
+                .anySatisfy(message -> assertThat(message)
+                        .contains("BrokenBook.code: the converter " + Shouting.class.getName()
+                                + " accepts java.lang.String, not java.lang.Long"));
+    }
+
+    @Test
+    void theStartupCheckCanBeTurnedOff() {
+        System.setProperty(DeltabookExtension.VALIDATE, "false");
+        try (SeContainer started = ownContainer().addBeanClasses(BrokenPersistence.class).initialize()) {
+            assertThat(started.isRunning()).isTrue();
+        } finally {
+            System.clearProperty(DeltabookExtension.VALIDATE);
+        }
+    }
+
+    @Test
+    void theStartupCheckKeepsTheModelForTheCaptures() {
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            ChangeReporting reporting = bean(ChangeReporting.class);
+            assertThat(reporting.model(entityManager)).isSameAs(reporting.model(bean(Database.class).factory()));
+            assertThat(reporting.model(entityManager).tables())
+                    .extracting(table -> table.name())
+                    .containsExactly("Genre", "Book");
+        }
+    }
+
+    /**
+     * A second container next to the test's, on a class loader of its own: OpenWebBeans SE runs one container per class
+     * loader, and a failed startup keeps its class loader registered.
+     */
+    private static SeContainerInitializer ownContainer() {
+        return SeContainerInitializer.newInstance()
+                .setClassLoader(new java.net.URLClassLoader(
+                        new java.net.URL[0], ChangeReportingScenarios.class.getClassLoader()));
     }
 
     protected <T> T bean(Class<T> type) {

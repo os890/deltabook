@@ -24,9 +24,8 @@ import jakarta.transaction.Synchronization;
 import org.os890.deltabook.excel.ColumnTags;
 
 /**
- * Fires the report of a capture when its transaction completed (registered with Hibernate's transaction coordinator,
- * so it works for resource-local and JTA transactions alike). An exception of an observer cannot undo the commit; it is
- * logged.
+ * Fires the report of a capture when its transaction completed (a JTA synchronization, or called on the application's
+ * signal for a resource-local transaction). An exception of an observer cannot undo the commit; it is logged.
  */
 final class CaptureCompletion implements Synchronization {
 

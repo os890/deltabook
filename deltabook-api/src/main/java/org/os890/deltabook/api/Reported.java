@@ -33,8 +33,11 @@ import java.lang.annotation.Target;
  * attribute of the entity (also inside embedded values) whose type it accepts and that has none of its own; {@link
  * #nullText()} the text of {@code null} in every column of the entity.
  *
- * <p><b>On an attribute</b> (its field or getter): only {@link #converter()} and {@link #nullText()} apply, {@link
- * #name()} and {@link #order()} must stay unset. The converter gets the attribute's value: for a reference the loaded referenced entity,
+ * <p><b>On an attribute</b> (its field or getter), every attribute is optional: {@link #name()} is the column's name
+ * (default: the attribute's name), {@link #order()} its position among the columns of the entity (scoped to the class:
+ * the attributes with an order come first, ascending, then the others in declaration order; the key columns stay in
+ * front of the others; the attributes of an embeddable are ordered within their group). The converter gets the
+ * attribute's value: for a reference the loaded referenced entity,
  * for an embedded attribute the embedded value, which is then one column instead of being flattened. The annotation is
  * only read on the attributes of reported entities (and of the entities they reference by key).
  */
@@ -43,10 +46,16 @@ import java.lang.annotation.Target;
 @Target({ElementType.TYPE, ElementType.FIELD, ElementType.METHOD})
 public @interface Reported {
 
-    /** Entity: its name in the reports (the sheet name); empty means the JPA entity name. */
+    /**
+     * Entity: its name in the reports (the sheet name); empty means the JPA entity name. Attribute: the column's name;
+     * empty means the attribute's name.
+     */
     String name() default "";
 
-    /** Entity: the position of its sheet, ascending, then by name. */
+    /**
+     * Entity: the position of its sheet, ascending, then by name. Attribute: its position among the columns of its
+     * class (0: none, after the ones with an order); unique within the class.
+     */
     int order() default 0;
 
     /**

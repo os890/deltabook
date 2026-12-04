@@ -31,6 +31,7 @@
         <class>org.os890.deltabook.core.model.Bundle</class>
         <class>org.os890.deltabook.core.model.Note</class>
         <class>org.os890.deltabook.core.model.Offer</class>
+        <class>org.os890.deltabook.core.model.Contract</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>

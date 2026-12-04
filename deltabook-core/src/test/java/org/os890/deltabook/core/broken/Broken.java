@@ -40,4 +40,10 @@ public class Broken {
 
     @Reported(converter = Money.class)
     BigDecimal fine;
+
+    @Reported(order = 5)
+    String first;
+
+    @Reported(order = 5)
+    String second;
 }

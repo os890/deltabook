@@ -39,6 +39,10 @@
             <artifactId>deltabook-cdi</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.os890.deltabook</groupId>
+            <artifactId>deltabook-assertj</artifactId>
+        </dependency>
+        <dependency>
             <groupId>jakarta.enterprise</groupId>
             <artifactId>jakarta.enterprise.cdi-api</artifactId>
         </dependency>
@@ -57,6 +61,15 @@
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
+        </dependency>
+        <!-- JTA: the Geronimo transaction manager (TransactionManager, UserTransaction, TransactionSynchronizationRegistry) -->
+        <dependency>
+            <groupId>org.apache.geronimo.components</groupId>
+            <artifactId>geronimo-transaction</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.resource</groupId>
+            <artifactId>jakarta.resource-api</artifactId>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

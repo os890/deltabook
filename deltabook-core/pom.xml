@@ -27,7 +27,7 @@
 
     <artifactId>deltabook-core</artifactId>
     <name>deltabook :: Core</name>
-    <description>The snapshot model from the JPA metamodel, snapshots read with Hibernate and their diff.</description>
+    <description>The snapshot model from the JPA metamodel, snapshots (JPA projection queries) and their diff.</description>
 
     <dependencies>
         <dependency>
@@ -40,12 +40,13 @@
             <artifactId>jakarta.persistence-api</artifactId>
             <scope>provided</scope>
         </dependency>
+
+        <!-- the JPA provider of the tests only: the library uses the JPA API -->
         <dependency>
             <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-core</artifactId>
-            <scope>provided</scope>
+            <scope>test</scope>
         </dependency>
-
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

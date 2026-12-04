@@ -19,7 +19,8 @@
 Snapshots of JPA entities before and after a business flow, their diff, and Excel reports written after the
 transaction completed: **added**, **updated** and **removed** entries, and the **errors** the business code reported.
 
-Standard CDI (tested on Weld 6 and OpenWebBeans 4.1) and Hibernate ORM 7, Jakarta EE 11, Java 21.
+Jakarta EE 11 and Java 21. The library uses only the specification APIs (CDI 4.1, JPA 3.2, JTA 2.0), with no
+provider classes. It is tested on Weld 6 and OpenWebBeans 4.1, with Hibernate ORM 7 as the JPA provider.
 
 What a snapshot contains is derived from the JPA metamodel and the annotations below: no list of entities or
 columns is handed in.
@@ -44,7 +45,7 @@ public class Product {
     @Id @GeneratedValue Long id;     // no column: the entity has a @ReportKey
     @ReportKey String sku;           // the key in the reports (default: the @Id)
     String name;
-    @Reported(converter = Euro.class)  // the value's text in the reports (see "Converters")
+    @Reported(name = "Preis", order = 1, converter = Euro.class)  // column name, position, text (see below)
     BigDecimal price;
     @ManyToOne Category category;    // a reference shows the referenced entry's key
     @Embedded Validity validity;     // flattened: validity.from, validity.to
@@ -52,6 +53,12 @@ public class Product {
     @NotReported Instant lastImported; // excluded: would make every entry "updated"
 }
 ```
+
+Every part of `@Reported` on an attribute is optional:
+- **`name`:** the column's name.
+- **`order`:** its position among the entity's columns. The ordered columns come first, the others follow in
+  declaration order. The order is scoped to the entity class, and key columns stay in front.
+- **`converter`** and **`nullText`:** see [Converters](#converters).
 
 **2. Capture the changes of a business flow**
 
@@ -71,12 +78,33 @@ public void importCatalog(List<ProductLine> lines) {
 }
 ```
 
-Restrict a capture with a Java callback (both snapshots use it):
+With JTA (`@Transactional` in an application server), the report follows the transaction by itself. With a JPA
+**resource-local** transaction (typical for CDI SE), JPA has no completion callback, so the application signals it:
 
 ```java
-reporting.capture("import-A", SnapshotFilter.of(Book.class, t -> t.getGenre().getCode().equals("A"))
-        .and(SnapshotFilter.onlyTypes(Genre.class, Book.class)));   // other tables are not read at all
+reporting.commit(entityManager);    // instead of entityManager.getTransaction().commit(); also rollback(em)
+// or, after its own commit or rollback, e.g. in its transaction interceptor:
+reporting.completed(entityManager, committed);
 ```
+
+Without that signal a resource-local capture produces no report. The demo's `TransactionInterceptor` shows the
+pattern.
+
+**Restricting a capture** (optional, combined with `and`; both snapshots use the same filter):
+
+```java
+SnapshotFilter.onlyTypes(Genre.class, Book.class)                    // other tables aren't read at all
+SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A"))   // JPQL condition, alias e
+SnapshotFilter.where(Book.class, (cb, t) -> cb.equal(t.get(Book_.genre).get(Genre_.code), "A"))   // Criteria
+SnapshotFilter.of(Book.class, t -> t.getGenre().getCode().equals("A"))     // Java callback per entity
+```
+
+- **Query restrictions** (`where`) are applied by the database, so only matching rows are read. A restriction of an
+  entity also applies to the tables of its reported subclasses. The restrictions of one table must be all JPQL or all
+  Criteria. A restriction that matches no table of the snapshot fails instead of being ignored.
+- **A Java callback** gets the entity, so the entries of the tables it tests are loaded into the persistence context.
+  Prefer a query restriction for large tables.
+- An entry that leaves or enters the filter's range during the flow shows up as removed or added.
 
 **3. Write the reports after the commit**
 
@@ -111,8 +139,8 @@ public class Euro implements ReportConverter<BigDecimal> {
 ```
 
 - **On an attribute** (`@Reported(converter = Euro.class)` on the field or getter): the attribute's own converter.
-  A reference's converter gets the loaded referenced entity, also for a lazy one. An embedded value with a converter
-  becomes one column instead of being flattened. `name` and `order` don't apply to attributes.
+  A reference's converter gets the referenced entity, which the query loads. It may be the provider's proxy, so use
+  its getters, not its fields. An embedded value with a converter becomes one column instead of being flattened.
 - **On the entity** (`@Reported(converter = Trimmed.class)`): the converter of every basic attribute of the entity
   (also inside embedded values) whose type it accepts and that has no converter of its own.
 - **Default** (`DefaultReportConverter`): `null` is the null text (`-`, see below), every other value its
@@ -126,7 +154,8 @@ public class Euro implements ReportConverter<BigDecimal> {
   Without a converter, a reference is the referenced entry's key and an embedded value is flattened.
 - **Type safety:** an annotation can't make the compiler check the type argument. When the snapshot model is built,
   `T` is resolved, also through generic superclasses, and checked against the attribute's type. A
-  `ReportConverter<BigDecimal>` on a `String` fails at the first capture, together with every other problem.
+  `ReportConverter<BigDecimal>` on a `String` fails at startup (see [Startup check](#startup-check)), together with
+  every other problem.
 - **Instances:** one per converter class and persistence unit, created through a no-argument constructor (it may be
   non-public). It is shared by all threads, so keep it stateless.
 
@@ -165,27 +194,64 @@ API.
 Values are the converters' texts (`-` for `null` unless [configured](#null-text)). Keys sort
 numerically where possible (`9` before `10`).
 
+## Startup check
+
+`deltabook-cdi` registers a portable extension. At `AfterDeploymentValidation` it builds the snapshot model of every
+persistence unit behind an `EntityManagerFactory` or `EntityManager` bean, with any qualifier, activating a request
+context for a request-scoped one.
+
+- **Unsupported entities stop the startup:** a wrong converter type, duplicate orders, a key cycle and the like make
+  the application fail to start, instead of failing at the first capture. Every problem is also logged, because not
+  every container puts it into its exception.
+- **Unavailable beans don't:** a bean that can't be created at startup is skipped with a warning.
+- **Reuse:** the models are kept for the captures.
+- **Opt-out:** start the JVM with `-Ddeltabook.validate=false`.
+
+## Testing business flows
+
+`deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
+`Assertions`, so one static import serves both:
+
+```java
+assertThat(report).isCommitted().hasNoErrors().hasKinds(ADDED, UPDATED, REMOVED)
+        .diff().hasText("""
+                Book: 1 added, 1 updated, 1 removed
+                  + 4: id=4, name=four, price=40, genre=B
+                  ~ 2: price 20 -> 25
+                  - 3: id=3, name=three, price=30, genre=B
+                """)
+        .entity("Book").updated("2").hasChange("price", "20", "25");
+assertThat(rolledBack).isRolledBack().hasErrors("the price must not be negative");
+```
+
+`hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs. Keys are
+given as their text, with key parts joined by `|`.
+
 ## How it works
 
-- **Snapshot model** (`SnapshotModel.of(metamodel)`, built once per persistence unit): it covers every entity with a
-  class-level `@Reported`. A subclass without its own `@Reported` is part of its superclass's table. Supported
-  attributes are basic attributes, embedded values, to-one references, `@IdClass` and `@EmbeddedId` keys, and both
-  field and property access. Problems fail at the first capture with all of them listed, e.g. a cycle of
-  `@ReportKey` references or duplicate table or column names.
-- **Snapshots** (`Snapshots.take`):
-  - The caller's session is flushed first.
-  - Rows are read by a short-lived, read-only child session that shares the caller's JDBC connection. It sees the
-    transaction's uncommitted state and leaves the caller's persistence context alone.
-  - The child session is cleared every 1000 rows. A snapshot holds only text.
-- **After the transaction**: the capture registers a `jakarta.transaction.Synchronization` with Hibernate's
-  transaction coordinator, which behaves the same for resource-local and JTA transactions.
+- **Snapshot model** (`SnapshotModel.of(metamodel)`, built once per persistence unit from the JPA metamodel): it
+  covers every entity with a class-level `@Reported`. A subclass without its own `@Reported` is part of its
+  superclass's table. Supported attributes are basic attributes, embedded values, to-one references, `@IdClass` and
+  `@EmbeddedId` keys, and both field and property access.
+- **Snapshots** (`Snapshots.take`, JPA API only):
+  - The caller's `EntityManager` is flushed first, so the snapshot sees the transaction's uncommitted state.
+  - Each table is read by one **projection query** of its column values, with to-one references left-joined and
+    `TYPE(e)` when reported subclasses have tables of their own.
+  - A projection returns values, not entities, so the caller's persistence context stays untouched (apart from the
+    Java filter and reference converters, see above). A snapshot holds only text.
+- **After the transaction:**
+  - **JTA vs. resource-local** is decided by the persistence unit's transaction type
+    (`EntityManagerFactory.getTransactionType()`, JPA 3.2). Providers may hand out an `EntityTransaction` even for a
+    JTA unit, so that isn't a reliable signal.
+  - **JTA:** a `Synchronization` registered with the `TransactionSynchronizationRegistry`, taken from a CDI bean or
+    from JNDI at `java:comp/TransactionSynchronizationRegistry`.
+  - **Resource-local:** the application's signal (see above).
   - It deliberately doesn't use `@Observes(during = AFTER_SUCCESS)`. Without a JTA integration of the CDI container
     (plain Weld SE or OpenWebBeans SE), transactional observers are notified immediately, before the commit.
   - The `ChangeReport` event fires synchronously in the completing thread. An exception in an observer is logged,
     because it can't undo the commit.
-- **Weld client proxies**: `entityManager.unwrap(Session.class)` returns the *proxy* when the `EntityManager` is a Weld
-  client proxy, because Weld replaces a returned `this`. `HibernateSessions.of(em)` reaches the session through its
-  persistence context instead.
+- **Client proxies:** the model cache is keyed by `em.getEntityManagerFactory()`, which returns the real factory even
+  through a CDI client proxy. `unwrap` doesn't, because Weld replaces a returned `this` with the proxy.
 
 ## Notes and limits
 
@@ -195,25 +261,30 @@ numerically where possible (`9` before `10`).
   - **Explicit:** otherwise pass it with `capture(entityManager, name, filter)`.
 - A capture needs an active transaction. Close it inside the transaction; changes made after `close()` are not part
   of the diff. If the transaction is already marked for rollback, `close()` takes no snapshot.
-- The snapshot reads every row of every reported entity (minus the tables a filter excludes) and keeps them as text
-  in memory, twice. The Java-callback filter runs after each row is loaded; a query filter that restricts what the
-  database reads is planned for later.
+- The snapshot reads every row of every reported entity that the filter doesn't exclude, and keeps them as text in
+  memory, twice. Use query restrictions for large tables.
 - Bulk `UPDATE`/`DELETE` statements are visible, because the snapshot reads the database state.
 - The reports are produced after the commit, so a failure while writing them can't roll the data back.
 - With `-Xlint:try`, javac warns about a try-with-resources capture that the block never references. Use
   `@SuppressWarnings("try")` or reference the capture, e.g. for `addError`.
-- Tested: resource-local transactions on Weld SE and OpenWebBeans SE, with H2. Not tested yet: JTA in an application
-  server.
+- **Tested** on Weld SE and OpenWebBeans SE, with Hibernate and H2:
+  - resource-local transactions;
+  - JTA with the Geronimo transaction manager (`JtaScenarios`: commit, updates, rollback, marked for rollback, no
+    transaction), where deltabook follows the transaction through its `TransactionSynchronizationRegistry` without any
+    signal from the application.
+- **Not tested yet:** the JNDI lookup of the registry (the tests provide it as a CDI bean), a full application
+  server, and JPA providers other than Hibernate.
 
 ## Modules
 
 | Module | Contents | Dependencies |
 |---|---|---|
 | `deltabook-api` | `@Reported`, `@ReportKey`, `@NotReported`, `ReportConverter`, `DefaultReportConverter` | none |
-| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `ReportError` | JPA, Hibernate (provided) |
+| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `ReportError` | JPA API (provided) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
-| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport` | core, excel; CDI, JTA API, Hibernate (provided) |
-| `deltabook-tests` | shared CDI scenarios (entities, request-scoped `EntityManager`, transaction interceptor, flows) | not published |
+| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel; CDI, JPA, JTA APIs (provided) |
+| `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
+| `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows. Hibernate is the provider, the Geronimo transaction manager the JTA environment | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
 
@@ -227,5 +298,5 @@ numerically where possible (`9` before `10`).
 ```
 
 The versions are pinned in the root `pom.xml`. `jaxb-runtime`, `commons-codec` and `log4j-api` are pinned to
-patch releases newer than the ones Hibernate and POI ask for (the ones available in the local repository when the
-project was created).
+patch releases newer than the ones Hibernate (the tests' JPA provider) and POI ask for, because those were the ones in
+the local repository when the project was created.

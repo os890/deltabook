@@ -24,25 +24,39 @@ import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityTransaction;
+import jakarta.persistence.PersistenceUnitTransactionType;
+import jakarta.transaction.Status;
+import jakarta.transaction.TransactionSynchronizationRegistry;
 
-import org.hibernate.engine.spi.SessionImplementor;
-
-import org.os890.deltabook.core.HibernateSessions;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.SnapshotModel;
 import org.os890.deltabook.excel.ColumnTags;
 
 /**
- * Starts the {@link ChangeCapture}s of business flows. The snapshot model of a persistence unit is derived at its first
- * capture and kept as long as the persistence unit lives.
+ * Starts the {@link ChangeCapture}s of business flows, with the spec APIs only (JPA, JTA, CDI). The snapshot model of a
+ * persistence unit is derived once and kept as long as the persistence unit lives.
  *
  * <p>The {@code EntityManager} of a capture is the one handed in or else the application's {@code @Default}
  * {@code EntityManager} bean: it has to be the business flow's own (a container-managed, transaction-scoped one, or a
  * request-scoped one produced by the application), so the snapshots see the flow's changes. A {@link ColumnTags} bean,
  * if there is one, gives the diff reports a second header row.
+ *
+ * <p>The {@link ChangeReport} follows the completion of the transaction:
+ *
+ * <ul>
+ *   <li>JTA: through the {@code TransactionSynchronizationRegistry} (a bean, else JNDI {@value #REGISTRY}).
+ *   <li>JPA resource-local: JPA has no completion callback, so the application signals it, by committing and rolling
+ *       back through {@link #commit}/{@link #rollback} or by calling {@link #completed} after its own commit or
+ *       rollback (e.g. in its transaction interceptor). Without the signal, there is no report.
+ * </ul>
  */
 @ApplicationScoped
 public class ChangeReporting {
+
+    /** The JNDI name of the JTA {@code TransactionSynchronizationRegistry}. */
+    public static final String REGISTRY = "java:comp/TransactionSynchronizationRegistry";
 
     private Instance<EntityManager> entityManagers;
 
@@ -50,17 +64,25 @@ public class ChangeReporting {
 
     private Instance<ColumnTags> columnTags;
 
-    private final Map<Object, SnapshotModel> models = Collections.synchronizedMap(new WeakHashMap<>());
+    private Instance<TransactionSynchronizationRegistry> registries;
+
+    private final PendingCompletions pending = new PendingCompletions();
+
+    private final Map<EntityManagerFactory, SnapshotModel> models = Collections.synchronizedMap(new WeakHashMap<>());
 
     /** For the container's client proxy. */
     protected ChangeReporting() {}
 
     @Inject
     protected ChangeReporting(
-            Instance<EntityManager> entityManagers, Event<ChangeReport> reports, Instance<ColumnTags> columnTags) {
+            Instance<EntityManager> entityManagers,
+            Event<ChangeReport> reports,
+            Instance<ColumnTags> columnTags,
+            Instance<TransactionSynchronizationRegistry> registries) {
         this.entityManagers = entityManagers;
         this.reports = reports;
         this.columnTags = columnTags;
+        this.registries = registries;
     }
 
     /** Starts a capture of every reported entity with the {@code @Default EntityManager}. */
@@ -83,36 +105,129 @@ public class ChangeReporting {
     }
 
     /**
-     * Starts a capture: takes the snapshot before (flushing the {@code EntityManager}) and registers for the completion
-     * of the transaction, after which the {@link ChangeReport} is fired.
+     * Starts a capture: takes the snapshot before (flushing the {@code EntityManager}) and follows the transaction, after
+     * whose completion the {@link ChangeReport} is fired.
      *
      * @param name the name of the business flow (in the report and its file names)
-     * @throws IllegalStateException when no transaction is active, or when the reported entities are not supported
-     *     ({@link SnapshotModel#of})
+     * @throws IllegalStateException when no transaction is active (or, for JTA, no registry is found), or when the
+     *     reported entities are not supported ({@link SnapshotModel#of})
      */
     public ChangeCapture capture(EntityManager entityManager, String name, SnapshotFilter filter) {
         Objects.requireNonNull(entityManager, "entityManager");
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(filter, "filter");
-        SessionImplementor session = HibernateSessions.of(entityManager);
-        if (!session.isTransactionInProgress()) {
-            throw new IllegalStateException("the change capture " + name + " needs an active transaction: both "
-                    + "snapshots are taken in it, and the report follows its completion");
-        }
-        SnapshotModel model = models.computeIfAbsent(
-                session.getSessionFactory(), factory -> SnapshotModel.of(entityManager.getMetamodel()));
-        ChangeCapture capture = new ChangeCapture(name, entityManager, model, filter);
-        session.getTransactionCoordinator()
-                .getLocalSynchronizations()
-                .registerSynchronization(new CaptureCompletion(capture, reports, this::columnTags));
+        TransactionBinding transaction = transactionOf(entityManager, name);
+        ChangeCapture capture = new ChangeCapture(name, entityManager, model(entityManager), filter, transaction);
+        transaction.register(new CaptureCompletion(capture, reports, this::columnTags));
         return capture;
     }
 
-    /** The snapshot model of the {@code EntityManager}'s persistence unit (e.g. to check the reported entities). */
+    /**
+     * Commits the {@code EntityManager}'s resource-local transaction and then fires the reports of its captures (after
+     * a failed commit: as rolled back).
+     */
+    public void commit(EntityManager entityManager) {
+        EntityTransaction transaction = entityManager.getTransaction();
+        boolean committed = false;
+        try {
+            transaction.commit();
+            committed = true;
+        } finally {
+            pending.complete(transaction, committed);
+        }
+    }
+
+    /** Rolls the {@code EntityManager}'s resource-local transaction back (if active) and fires the reports of its captures. */
+    public void rollback(EntityManager entityManager) {
+        EntityTransaction transaction = entityManager.getTransaction();
+        try {
+            if (transaction.isActive()) {
+                transaction.rollback();
+            }
+        } finally {
+            pending.complete(transaction, false);
+        }
+    }
+
+    /**
+     * Fires the reports of the captures of the {@code EntityManager}'s resource-local transaction, which the application
+     * has just committed or rolled back itself.
+     *
+     * @return the number of captures completed
+     */
+    public int completed(EntityManager entityManager, boolean committed) {
+        return pending.complete(entityManager.getTransaction(), committed);
+    }
+
+    /**
+     * The snapshot model of the {@code EntityManager}'s persistence unit (built once; e.g. to check the reported
+     * entities).
+     *
+     * @throws IllegalStateException when the reported entities are not supported ({@link SnapshotModel#of})
+     */
     public SnapshotModel model(EntityManager entityManager) {
-        SessionImplementor session = HibernateSessions.of(entityManager);
-        return models.computeIfAbsent(
-                session.getSessionFactory(), factory -> SnapshotModel.of(entityManager.getMetamodel()));
+        return modelOf(entityManager.getEntityManagerFactory());
+    }
+
+    /**
+     * The snapshot model of the persistence unit (built once).
+     *
+     * @throws IllegalStateException when the reported entities are not supported ({@link SnapshotModel#of})
+     */
+    public SnapshotModel model(EntityManagerFactory factory) {
+        // a factory bean is a client proxy: its EntityManager knows the real factory, the key of the model
+        try (EntityManager entityManager = factory.createEntityManager()) {
+            return model(entityManager);
+        }
+    }
+
+    /** Built once per factory (the real one: an {@code EntityManager} returns it also through a client proxy). */
+    private SnapshotModel modelOf(EntityManagerFactory factory) {
+        SnapshotModel known = models.get(factory);
+        if (known != null) {
+            return known;
+        }
+        SnapshotModel model = SnapshotModel.of(factory.getMetamodel());
+        models.put(factory, model);
+        return model;
+    }
+
+    /**
+     * The transaction of the capture, by the persistence unit's transaction type (JPA 3.2; a provider may hand out an
+     * {@code EntityTransaction} also for a JTA unit, so that is no criterion): resource-local or JTA.
+     */
+    private TransactionBinding transactionOf(EntityManager entityManager, String name) {
+        if (entityManager.getEntityManagerFactory().getTransactionType() == PersistenceUnitTransactionType.RESOURCE_LOCAL) {
+            EntityTransaction local = entityManager.getTransaction();
+            if (!local.isActive()) {
+                throw noTransaction(name);
+            }
+            return new TransactionBinding.ResourceLocal(local, pending);
+        }
+        TransactionSynchronizationRegistry registry = registry();
+        if (registry == null || registry.getTransactionStatus() != Status.STATUS_ACTIVE) {
+            throw noTransaction(name);
+        }
+        if (!entityManager.isJoinedToTransaction()) {
+            entityManager.joinTransaction();
+        }
+        return new TransactionBinding.Jta(registry);
+    }
+
+    private TransactionSynchronizationRegistry registry() {
+        if (registries.isResolvable()) {
+            return registries.get();
+        }
+        try {
+            return (TransactionSynchronizationRegistry) new javax.naming.InitialContext().lookup(REGISTRY);
+        } catch (javax.naming.NamingException | RuntimeException | LinkageError none) {
+            return null;
+        }
+    }
+
+    private static IllegalStateException noTransaction(String name) {
+        return new IllegalStateException("the change capture " + name + " needs an active transaction: both "
+                + "snapshots are taken in it, and the report follows its completion");
     }
 
     private ColumnTags columnTags() {

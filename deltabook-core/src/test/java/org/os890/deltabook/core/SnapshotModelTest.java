@@ -57,7 +57,8 @@ class SnapshotModelTest {
                         "Holiday",
                         "Product",
                         "Bundle",
-                        "Offer");
+                        "Offer",
+                        "Contract");
         assertThat(model.table(Note.class)).isEmpty();
     }
 
@@ -101,6 +102,12 @@ class SnapshotModelTest {
     }
 
     @Test
+    void columnNamesAndAnOrderScopedToTheEntity() {
+        assertThat(columns("Contract"))
+                .isEqualTo("[Jahr*, number*, Betrag, validity.from, validity.to, a, b, Kunde]");
+    }
+
+    @Test
     void misusedConvertersFailWithEveryProblem() {
         EntityManagerFactory broken = Jpa.create("broken");
         try {
@@ -108,7 +115,8 @@ class SnapshotModelTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Broken.text: the converter org.os890.deltabook.core.model.Money accepts "
                             + "java.math.BigDecimal, not java.lang.String")
-                    .hasMessageContaining("Broken.label: only the converter of @Reported applies to an attribute")
+                    .hasMessageContaining("Broken: first and second have the same order 5")
+                    .hasMessageNotContaining("Broken.label")
                     .hasMessageContaining("Broken.other: the converter org.os890.deltabook.core.broken.NoConstructor "
                             + "has no constructor without arguments")
                     .hasMessageNotContaining("Broken.fine");

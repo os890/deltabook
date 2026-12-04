@@ -23,7 +23,12 @@ import jakarta.interceptor.InvocationContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 
-/** Begins a transaction of the request-scoped {@code EntityManager}, commits it, or rolls it back on an exception. */
+import org.os890.deltabook.cdi.ChangeReporting;
+
+/**
+ * Begins a transaction of the request-scoped {@code EntityManager}, commits it, or rolls it back on an exception;
+ * committing and rolling back through {@link ChangeReporting}, so the reports follow the transaction.
+ */
 @Interceptor
 @InTransaction
 @Priority(Interceptor.Priority.APPLICATION)
@@ -31,6 +36,9 @@ public class TransactionInterceptor {
 
     @Inject
     EntityManager entityManager;
+
+    @Inject
+    ChangeReporting reporting;
 
     @AroundInvoke
     Object inTransaction(InvocationContext invocation) throws Exception {
@@ -41,16 +49,15 @@ public class TransactionInterceptor {
         transaction.begin();
         try {
             Object result = invocation.proceed();
+            // through deltabook: JPA has no completion callback for resource-local transactions
             if (transaction.getRollbackOnly()) {
-                transaction.rollback();
+                reporting.rollback(entityManager);
             } else {
-                transaction.commit();
+                reporting.commit(entityManager);
             }
             return result;
         } catch (Exception | Error e) {
-            if (transaction.isActive()) {
-                transaction.rollback();
-            }
+            reporting.rollback(entityManager);
             throw e;
         }
     }
