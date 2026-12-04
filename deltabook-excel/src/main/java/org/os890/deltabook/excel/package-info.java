@@ -15,8 +15,9 @@
  */
 /**
  * Excel reports (Apache POI, streaming): {@link org.os890.deltabook.excel.ReportKind#ADDED added}, {@link
- * org.os890.deltabook.excel.ReportKind#UPDATED updated} and {@link org.os890.deltabook.excel.ReportKind#REMOVED removed}
- * entries of a {@link org.os890.deltabook.core.SnapshotDiff}, and the {@link
+ * org.os890.deltabook.excel.ReportKind#UPDATED updated} and {@link
+ * org.os890.deltabook.excel.ReportKind#REMOVED removed} entries of a {@link org.os890.deltabook.core.SnapshotDiff},
+ * and the {@link
  * org.os890.deltabook.excel.ReportKind#ERRORS errors} the business code reported. Every cell is text, so long numbers
  * and canonical values stay exact.
  */

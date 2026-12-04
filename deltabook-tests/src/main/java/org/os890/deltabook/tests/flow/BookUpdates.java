@@ -36,7 +36,11 @@ public final class BookUpdates {
     private BookUpdates() {}
 
     public static void apply(
-            EntityManager entityManager, List<BookData> books, ChangeCapture capture, String onlyGenre, boolean lenient) {
+            EntityManager entityManager,
+            List<BookData> books,
+            ChangeCapture capture,
+            String onlyGenre,
+            boolean lenient) {
         Map<String, Genre> genres = new HashMap<>();
         entityManager
                 .createQuery("select g from Genre g", Genre.class)

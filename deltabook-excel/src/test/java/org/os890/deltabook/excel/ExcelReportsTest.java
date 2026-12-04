@@ -62,7 +62,7 @@ class ExcelReportsTest {
         assertThat(ExcelReports.render(diff, List.of(), null))
                 .containsOnlyKeys(ReportKind.ADDED, ReportKind.UPDATED, ReportKind.REMOVED);
         assertThat(ExcelReports.render(null, List.of(ReportError.of("x")), null)).containsOnlyKeys(ReportKind.ERRORS);
-        assertThat(ExcelReports.render(SnapshotDiff.of(new Snapshot(List.of()), new Snapshot(List.of())), List.of(), null))
+        assertThat(ExcelReports.render(SnapshotDiff.of(Snapshot.EMPTY, Snapshot.EMPTY), List.of(), null))
                 .isEmpty();
     }
 
@@ -88,7 +88,8 @@ class ExcelReportsTest {
             List<String> names = new ArrayList<>();
             workbook.forEach(sheet -> names.add(sheet.getSheetName()));
             assertThat(names).containsExactly("contents", "Book", "A very long entity name- more t");
-            assertThat(cells(workbook.getSheet("Book"))).containsExactly(List.of("id", "name", "price"), List.of("3", "three", "30"));
+            assertThat(cells(workbook.getSheet("Book")))
+                    .containsExactly(List.of("id", "name", "price"), List.of("3", "three", "30"));
         }
     }
 
@@ -132,7 +133,9 @@ class ExcelReportsTest {
     @Test
     void theStreamedFullReportIsTheAddedReportOfTheFullDiff() throws IOException {
         Snapshot snapshot = new Snapshot(List.of(
-                table("Book", row("2", "two", "20"), row("1", "one", "10")), table("Empty"), table("Genre", row("A", "a", "0"))));
+                table("Book", row("2", "two", "20"), row("1", "one", "10")),
+                table("Empty"),
+                table("Genre", row("A", "a", "0"))));
         java.io.ByteArrayOutputStream streamed = new java.io.ByteArrayOutputStream();
 
         ExcelReports.writeFull(snapshot, EntityFilter.ALL, null, streamed);
@@ -147,7 +150,8 @@ class ExcelReportsTest {
                 assertThat(cells(actual.getSheet(sheet))).isEqualTo(cells(expected.getSheet(sheet)));
             }
             assertThat(cells(actual.getSheet("Book")))
-                    .containsExactly(List.of("id", "name", "price"), List.of("1", "one", "10"), List.of("2", "two", "20"));
+                    .containsExactly(
+                            List.of("id", "name", "price"), List.of("1", "one", "10"), List.of("2", "two", "20"));
         }
         assertThat(ExcelReports.hasEntries(snapshot, EntityFilter.ALL)).isTrue();
         assertThat(ExcelReports.hasEntries(new Snapshot(List.of(table("Empty"))), EntityFilter.ALL)).isFalse();
@@ -155,7 +159,8 @@ class ExcelReportsTest {
 
     @Test
     void aDiffReportNeedsADiff() {
-        assertThatThrownBy(() -> ExcelReports.write(ReportKind.ADDED, null, List.of(), null, new java.io.ByteArrayOutputStream()))
+        assertThatThrownBy(() -> ExcelReports.write(
+                        ReportKind.ADDED, null, List.of(), null, new java.io.ByteArrayOutputStream()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

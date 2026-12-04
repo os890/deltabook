@@ -193,8 +193,8 @@ public record SnapshotDiff(List<EntityDiff> entities) {
     /**
      * The diff as stable text (for logs and golden-text tests): per entity with changes a line {@code Entity: 1 added,
      * 1 updated, 1 removed} (only the kinds with entries), then one line per entry in key order: {@code + key:
-     * column=value, …} (added), {@code ~ key: column old -> new, …} (updated, only the changed columns), {@code - key:
-     * column=value, …} (removed); {@code no changes} for an empty diff.
+     * column=value, …} (added), {@code ~ key: column old -> new, …} (updated, only the changed columns),
+     * {@code - key: column=value, …} (removed); {@code no changes} for an empty diff.
      */
     public String toText() {
         if (isEmpty()) {
@@ -219,7 +219,8 @@ public record SnapshotDiff(List<EntityDiff> entities) {
                 text.append('\n');
             }
             text.append(entity.entity()).append(": ").append(String.join(", ", counts));
-            entity.added().forEach(row -> text.append("\n  + ").append(row.key()).append(": ").append(values(entity, row)));
+            entity.added().forEach(row ->
+                    text.append("\n  + ").append(row.key()).append(": ").append(values(entity, row)));
             for (UpdatedRow row : entity.updated()) {
                 List<String> changes = new ArrayList<>();
                 for (int column : row.changedColumns()) {
@@ -228,7 +229,8 @@ public record SnapshotDiff(List<EntityDiff> entities) {
                 }
                 text.append("\n  ~ ").append(row.key()).append(": ").append(String.join(", ", changes));
             }
-            entity.removed().forEach(row -> text.append("\n  - ").append(row.key()).append(": ").append(values(entity, row)));
+            entity.removed().forEach(row ->
+                    text.append("\n  - ").append(row.key()).append(": ").append(values(entity, row)));
         }
         return text.toString();
     }

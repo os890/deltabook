@@ -46,7 +46,8 @@ public class ChangeReportAssert extends AbstractAssert<ChangeReportAssert, Chang
     public ChangeReportAssert isCommitted() {
         isNotNull();
         if (!actual.isCommitted()) {
-            failWithMessage("Expected the change report <%s> to be committed but it was %s", actual.name(), actual.outcome());
+            failWithMessage("Expected the change report <%s> to be committed but it was %s",
+                    actual.name(), actual.outcome());
         }
         return this;
     }
@@ -64,7 +65,8 @@ public class ChangeReportAssert extends AbstractAssert<ChangeReportAssert, Chang
     public ChangeReportAssert isRolledBack() {
         isNotNull();
         if (actual.outcome() != ChangeReport.Outcome.ROLLED_BACK) {
-            failWithMessage("Expected the change report <%s> to be rolled back but it was %s", actual.name(), actual.outcome());
+            failWithMessage("Expected the change report <%s> to be rolled back but it was %s",
+                    actual.name(), actual.outcome());
         }
         return this;
     }

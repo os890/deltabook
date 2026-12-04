@@ -66,7 +66,8 @@ public class JdbcSnapshotStore implements SnapshotStore {
     public SnapshotWriter begin(StoreSettings settings) {
         String url = settings.value(URL).orElseThrow(() -> new IllegalStateException(URL + " is missing"));
         String snapshot = UUID.randomUUID().toString();
-        execute(url, "create table if not exists deltabook_rows (snapshot varchar(36), tab int, id bigint, row_values clob,"
+        execute(url, "create table if not exists deltabook_rows"
+                + " (snapshot varchar(36), tab int, id bigint, row_values clob,"
                 + " primary key (snapshot, tab, id))");
         List<TableSource> tables = new ArrayList<>();
         return new SnapshotWriter() {
@@ -128,7 +129,8 @@ public class JdbcSnapshotStore implements SnapshotStore {
     }
 
     /** The rows of a table in key order: the sorted keys from memory, each row's texts from the database. */
-    private record JdbcTable(String url, String snapshot, int tab, String entity, List<Column> columns, Map<Key, Long> index)
+    private record JdbcTable(
+            String url, String snapshot, int tab, String entity, List<Column> columns, Map<Key, Long> index)
             implements TableSource {
 
         @Override
@@ -201,7 +203,8 @@ public class JdbcSnapshotStore implements SnapshotStore {
 
     private static void delete(String url, String snapshot) {
         try (Connection connection = connect(url);
-                PreparedStatement delete = connection.prepareStatement("delete from deltabook_rows where snapshot = ?")) {
+                PreparedStatement delete =
+                        connection.prepareStatement("delete from deltabook_rows where snapshot = ?")) {
             delete.setString(1, snapshot);
             delete.executeUpdate();
         } catch (SQLException e) {

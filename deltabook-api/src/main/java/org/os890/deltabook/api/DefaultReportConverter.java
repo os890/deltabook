@@ -29,8 +29,8 @@ import java.util.StringJoiner;
  * stable or not canonical:
  *
  * <ul>
- *   <li>decimals lose trailing zeros and never use exponents ({@code 1453.0000} → {@code 1453}, {@code 1E+3} → {@code
- *       1000});
+ *   <li>decimals lose trailing zeros and never use exponents ({@code 1453.0000} → {@code 1453}, {@code 1E+3} →
+ *       {@code 1000});
  *   <li>enums are their name (also with an overridden {@code toString});
  *   <li>byte arrays are Base64, other arrays their elements ({@code [1, 2]}) instead of their identity;
  *   <li>legacy dates are ISO, independent of the JVM's time zone ({@code java.sql.Date} → {@code 2026-01-02}, {@code

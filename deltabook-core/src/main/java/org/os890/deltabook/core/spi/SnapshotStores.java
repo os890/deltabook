@@ -46,7 +46,8 @@ public final class SnapshotStores {
         SnapshotStore store = stores.get(name);
         if (store == null) {
             throw new IllegalArgumentException(
-                    "no snapshot store named '" + name + "' (" + StoreSettings.STORE + "); there are " + stores.keySet());
+                    "no snapshot store named '" + name + "' (" + StoreSettings.STORE + "); there are "
+                            + stores.keySet());
         }
         return store;
     }

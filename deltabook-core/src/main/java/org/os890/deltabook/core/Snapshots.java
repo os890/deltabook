@@ -278,7 +278,8 @@ public final class Snapshots {
     }
 
     /** The JPQL expression of a selection; an association is left-joined once (aliases {@code deltabook_j1}, …). */
-    private static String expression(SnapshotModel.Selection selection, Map<String, String> aliases, StringBuilder joins) {
+    private static String expression(
+            SnapshotModel.Selection selection, Map<String, String> aliases, StringBuilder joins) {
         String expression = "e";
         StringBuilder key = new StringBuilder();
         for (SnapshotModel.Step step : selection.steps()) {
@@ -287,7 +288,8 @@ public final class Snapshots {
                 String parent = expression;
                 expression = aliases.computeIfAbsent(key.toString(), ignored -> {
                     String alias = "deltabook_j" + (aliases.size() + 1);
-                    joins.append(" left join ").append(parent).append('.').append(step.attribute()).append(' ').append(alias);
+                    joins.append(" left join ").append(parent).append('.').append(step.attribute())
+                            .append(' ').append(alias);
                     return alias;
                 });
             } else {

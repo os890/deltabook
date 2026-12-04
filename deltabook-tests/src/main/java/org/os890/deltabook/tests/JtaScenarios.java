@@ -86,7 +86,10 @@ public abstract class JtaScenarios {
         collector.clear();
 
         bookImport.run(
-                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                List.of(
+                        BookData.of(1, "one", "10.5", "A"),
+                        BookData.of(2, "two", "25", "A"),
+                        BookData.of(4, "four", "40", "B")),
                 collector::count);
 
         assertThat(single())

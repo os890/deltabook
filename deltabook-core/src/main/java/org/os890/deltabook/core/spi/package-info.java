@@ -16,9 +16,10 @@
 /**
  * The storage SPI: where a snapshot is kept while a capture runs.
  *
- * <p>A {@link org.os890.deltabook.core.spi.SnapshotStore} has a {@link org.os890.deltabook.core.spi.SnapshotStore#name()
- * name}; the configuration entry {@value org.os890.deltabook.core.spi.StoreSettings#STORE} chooses it ({@code memory}
- * by default). A store is registered with the {@link java.util.ServiceLoader}
+ * <p>A {@link org.os890.deltabook.core.spi.SnapshotStore} has a {@linkplain
+ * org.os890.deltabook.core.spi.SnapshotStore#name() name}; the configuration entry {@value
+ * org.os890.deltabook.core.spi.StoreSettings#STORE} chooses it ({@code memory} by default). A store is registered with
+ * the {@link java.util.ServiceLoader}
  * ({@code META-INF/services/org.os890.deltabook.core.spi.SnapshotStore}) or, with the CDI integration, as a bean of
  * type {@code SnapshotStore}. Built in: {@code memory} ({@link org.os890.deltabook.core.store.MemorySnapshotStore}) and
  * {@code file} ({@link org.os890.deltabook.core.store.JsonFileSnapshotStore}, JSON files sorted by an external sort).

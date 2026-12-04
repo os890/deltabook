@@ -543,6 +543,17 @@ A domain module that only needs the annotations depends on `deltabook-api`.
 ./mvnw -pl deltabook-demo exec:exec -Powb    # the same on OpenWebBeans
 ```
 
+The build checks, in the `validate` phase, so before anything is compiled:
+- **Apache RAT** (`apache-rat-plugin`, run once from the root): every file carries the Apache License 2.0. Only
+  `.mvn/jvm.config` is excluded, because it has no comment syntax.
+- **Checkstyle** (`checkstyle/checkstyle.xml`): the license header of every Java file, the code style (4 spaces,
+  120 columns, imports, braces, naming), and the spec-APIs-only rule. The library modules must not import Hibernate,
+  Weld, OpenWebBeans, Parsson or SmallRye classes; the tests and the demo may (`checkstyle/suppressions.xml`).
+
 The versions are pinned in the root `pom.xml`. `jaxb-runtime`, `commons-codec` and `log4j-api` are pinned to
 patch releases newer than the ones Hibernate (the tests' JPA provider) and POI ask for, because those were the ones in
 the local repository when the project was created.
+
+## License
+
+[Apache License 2.0](LICENSE)

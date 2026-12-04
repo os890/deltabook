@@ -39,7 +39,8 @@ public class UpdatedRowAssert extends AbstractAssert<UpdatedRowAssert, UpdatedRo
                 .map(index -> columns.get(index).name())
                 .toList();
         if (!changed.equals(List.of(names))) {
-            failWithMessage("Expected the changed columns of <%s> to be %s but were %s", actual.key(), List.of(names), changed);
+            failWithMessage("Expected the changed columns of <%s> to be %s but were %s",
+                    actual.key(), List.of(names), changed);
         }
         return this;
     }

@@ -130,8 +130,8 @@ public class ChangeReporting {
     }
 
     /**
-     * Starts a capture: takes the snapshot before (flushing the {@code EntityManager}) and follows the transaction, after
-     * whose completion the {@link ChangeReport} is fired.
+     * Starts a capture: takes the snapshot before (flushing the {@code EntityManager}) and follows the transaction,
+     * after whose completion the {@link ChangeReport} is fired.
      *
      * @param name the name of the business flow (in the report and its file names)
      * @throws IllegalStateException when no transaction is active (or, for JTA, no registry is found), or when the
@@ -172,11 +172,20 @@ public class ChangeReporting {
         try (SnapshotSource snapshot = Snapshots.take(
                 entityManager, model(entityManager), filter, SnapshotStores.chosen(settings, stores), settings)) {
             return new ChangeReport(
-                    name, ChangeReport.Outcome.COMMITTED, SnapshotDiff.full(snapshot), List.of(), true, columnTags(), true);
+                    name,
+                    ChangeReport.Outcome.COMMITTED,
+                    SnapshotDiff.full(snapshot),
+                    List.of(),
+                    true,
+                    columnTags(),
+                    true);
         }
     }
 
-    /** Writes the full report of the entities the filter includes to the directory, with the {@code @Default EntityManager}. */
+    /**
+     * Writes the full report of the entities the filter includes to the directory, with the {@code @Default
+     * EntityManager}.
+     */
     public List<Path> writeFullReport(String name, Path directory, EntityFilter entities) {
         return writeFullReport(defaultEntityManager(), name, directory, SnapshotFilter.ALL, entities);
     }
@@ -228,7 +237,10 @@ public class ChangeReporting {
         }
     }
 
-    /** Rolls the {@code EntityManager}'s resource-local transaction back (if active) and fires the reports of its captures. */
+    /**
+     * Rolls the {@code EntityManager}'s resource-local transaction back (if active) and fires the reports of its
+     * captures.
+     */
     public void rollback(EntityManager entityManager) {
         EntityTransaction transaction = entityManager.getTransaction();
         try {
@@ -241,8 +253,8 @@ public class ChangeReporting {
     }
 
     /**
-     * Fires the reports of the captures of the {@code EntityManager}'s resource-local transaction, which the application
-     * has just committed or rolled back itself.
+     * Fires the reports of the captures of the {@code EntityManager}'s resource-local transaction, which the
+     * application has just committed or rolled back itself.
      *
      * @return the number of captures completed
      */
@@ -288,7 +300,8 @@ public class ChangeReporting {
      * {@code EntityTransaction} also for a JTA unit, so that is no criterion): resource-local or JTA.
      */
     private TransactionBinding transactionOf(EntityManager entityManager, String name) {
-        if (entityManager.getEntityManagerFactory().getTransactionType() == PersistenceUnitTransactionType.RESOURCE_LOCAL) {
+        PersistenceUnitTransactionType type = entityManager.getEntityManagerFactory().getTransactionType();
+        if (type == PersistenceUnitTransactionType.RESOURCE_LOCAL) {
             EntityTransaction local = entityManager.getTransaction();
             if (!local.isActive()) {
                 throw noTransaction(name);

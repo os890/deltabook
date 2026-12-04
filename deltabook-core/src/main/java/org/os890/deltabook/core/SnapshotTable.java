@@ -29,7 +29,8 @@ import java.util.TreeMap;
  * @param columns the columns, the key columns first
  * @param rows canonical values per key (one value per column)
  */
-public record SnapshotTable(String entity, List<Column> columns, SortedMap<Key, List<String>> rows) implements TableSource {
+public record SnapshotTable(String entity, List<Column> columns, SortedMap<Key, List<String>> rows)
+        implements TableSource {
 
     public SnapshotTable {
         Objects.requireNonNull(entity, "entity");

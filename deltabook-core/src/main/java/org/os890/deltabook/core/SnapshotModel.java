@@ -145,7 +145,8 @@ public record SnapshotModel(List<Table<?>> tables) {
 
         /** The same column, reached through the step. */
         ColumnModel under(Step step) {
-            return new ColumnModel(name, key, selections.stream().map(selection -> selection.under(step)).toList(), text);
+            List<Selection> moved = selections.stream().map(selection -> selection.under(step)).toList();
+            return new ColumnModel(name, key, moved, text);
         }
 
         /** The same column, its text {@code nullText} when the guard (one more selection) is {@code null}. */
@@ -419,7 +420,8 @@ public record SnapshotModel(List<Table<?>> tables) {
             String name = columnName(attribute);
             String column = entity + "." + attribute.getName();
             PersistentAttributeType kind = attribute.getPersistentAttributeType();
-            boolean reference = kind == PersistentAttributeType.MANY_TO_ONE || kind == PersistentAttributeType.ONE_TO_ONE;
+            boolean reference =
+                    kind == PersistentAttributeType.MANY_TO_ONE || kind == PersistentAttributeType.ONE_TO_ONE;
             if (reference && inverseOneToOne(attribute)) {
                 return List.of();
             }
@@ -464,7 +466,9 @@ public record SnapshotModel(List<Table<?>> tables) {
             return new ColumnModel(name, false, List.of(Selection.of(step)), values -> convert.apply(values[0]));
         }
 
-        /** A reference without a converter: the referenced entry's key parts (through the join), joined by {@code |}. */
+        /**
+         * A reference without a converter: the referenced entry's key parts (through the join), joined by {@code |}.
+         */
         private static ColumnModel referenceColumn(String name, Step step, List<ColumnModel> key, String nullText) {
             List<ColumnModel> parts = key.stream().map(part -> part.under(step)).toList();
             List<Selection> selections =
@@ -542,7 +546,9 @@ public record SnapshotModel(List<Table<?>> tables) {
             return null;
         }
 
-        /** The class of the type argument of {@link ReportConverter} the converter class binds ({@code Object} if none). */
+        /**
+         * The class of the type argument of {@link ReportConverter} the converter class binds ({@code Object} if none).
+         */
         static Class<?> acceptedType(Class<?> converter) {
             Type accepted = typeArgument(converter, new HashMap<>());
             return accepted == null ? Object.class : erasure(accepted);
@@ -665,7 +671,9 @@ public record SnapshotModel(List<Table<?>> tables) {
         /** The declared fields of the class and its super classes, super classes first. */
         private static List<Field> fields(Class<?> type) {
             List<Class<?>> hierarchy = new ArrayList<>();
-            for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Class<?> current = type;
+                    current != null && current != Object.class;
+                    current = current.getSuperclass()) {
                 hierarchy.addFirst(current);
             }
             List<Field> fields = new ArrayList<>();
@@ -674,7 +682,9 @@ public record SnapshotModel(List<Table<?>> tables) {
         }
 
         private static Field field(Class<?> type, String name) {
-            for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Class<?> current = type;
+                    current != null && current != Object.class;
+                    current = current.getSuperclass()) {
                 for (Field field : current.getDeclaredFields()) {
                     if (field.getName().equals(name)) {
                         return field;
@@ -684,7 +694,10 @@ public record SnapshotModel(List<Table<?>> tables) {
             return null;
         }
 
-        /** The class-level {@link Reported} of the entity class or, for an unannotated subclass, of its reported super class. */
+        /**
+         * The class-level {@link Reported} of the entity class or, for an unannotated subclass, of its reported super
+         * class.
+         */
         private static Reported reported(Class<?> type) {
             for (Class<?> current = type; current != null; current = current.getSuperclass()) {
                 Reported reported = current.getAnnotation(Reported.class);

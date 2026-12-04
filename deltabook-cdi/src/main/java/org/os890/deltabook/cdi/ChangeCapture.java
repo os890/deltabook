@@ -127,8 +127,8 @@ public final class ChangeCapture implements AutoCloseable {
     }
 
     /**
-     * Takes the snapshot after (flushing the {@code EntityManager}) and computes the diff; only once. Both snapshots are
-     * released afterwards (a store's files or rows deleted): only the diff is kept.
+     * Takes the snapshot after (flushing the {@code EntityManager}) and computes the diff; only once. Both snapshots
+     * are released afterwards (a store's files or rows deleted): only the diff is kept.
      */
     @Override
     public synchronized void close() {

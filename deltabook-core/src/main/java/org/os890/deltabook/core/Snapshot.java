@@ -34,8 +34,8 @@ public record Snapshot(List<SnapshotTable> tables) implements SnapshotSource {
     }
 
     /**
-     * One text line per entry: {@code Entity|key|value|…}; a backslash, a {@code |} and line breaks inside a value are
-     * escaped (handy for tests and logs).
+     * One text line per entry: {@code Entity|key|value|…}; a backslash, a {@code |} and line breaks inside a value
+     * are escaped (handy for tests and logs).
      */
     public Stream<String> lines() {
         return tables.stream()

@@ -38,7 +38,8 @@ public class ReportFiles {
         report.diff().ifPresent(diff -> diff.counts().forEach(counts -> System.out.printf(
                 "  %-10s added %d, updated %d, removed %d%n",
                 counts.entity(), counts.added(), counts.updated(), counts.removed())));
-        report.errors().forEach(error -> System.out.printf("  error: %s %s: %s%n", error.entity(), error.key(), error.message()));
+        report.errors().forEach(error -> System.out.printf(
+                "  error: %s %s: %s%n", error.entity(), error.key(), error.message()));
         files.forEach(file -> System.out.println("  -> " + file));
     }
 

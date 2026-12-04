@@ -19,7 +19,8 @@
  * <ul>
  *   <li>{@link org.os890.deltabook.core.SnapshotModel}: the tables and columns, derived once from the JPA metamodel.
  *   <li>{@link org.os890.deltabook.core.Snapshots}: reads a {@link org.os890.deltabook.core.Snapshot} inside the
- *       caller's transaction (JPA projection queries), optionally filtered by a {@link org.os890.deltabook.core.SnapshotFilter}.
+ *       caller's transaction (JPA projection queries), optionally filtered by a {@link
+ *       org.os890.deltabook.core.SnapshotFilter}.
  *   <li>{@link org.os890.deltabook.core.SnapshotDiff}: added, updated and removed entries per entity.
  *   <li>{@link org.os890.deltabook.core.ReportError}: an error the business code reports.
  *   <li>{@link org.os890.deltabook.core.spi.SnapshotStore}: where a snapshot is kept (the storage SPI; in memory or in

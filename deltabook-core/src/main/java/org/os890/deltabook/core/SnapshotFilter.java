@@ -60,8 +60,8 @@ public interface SnapshotFilter {
 
     /**
      * Whether {@link #includes} has to see the entries of the table, i.e. whether they are loaded as entities (into the
-     * caller's persistence context); otherwise the snapshot reads only their values. The default (a custom filter): every
-     * table.
+     * caller's persistence context); otherwise the snapshot reads only their values. The default (a custom filter):
+     * every table.
      */
     default boolean testsEntities(Class<?> tableType) {
         return true;
@@ -91,7 +91,8 @@ public interface SnapshotFilter {
         public Restriction {
             Objects.requireNonNull(type, "type");
             if ((criteria == null) == (jpql == null)) {
-                throw new IllegalArgumentException("a restriction is either a Criteria restriction or a JPQL condition");
+                throw new IllegalArgumentException(
+                        "a restriction is either a Criteria restriction or a JPQL condition");
             }
             parameters = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(parameters));
         }

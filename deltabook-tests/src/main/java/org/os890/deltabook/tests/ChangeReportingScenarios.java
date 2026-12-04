@@ -128,7 +128,10 @@ public abstract class ChangeReportingScenarios {
         collector.clear();
 
         bookImport.run(
-                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                List.of(
+                        BookData.of(1, "one", "10.5", "A"),
+                        BookData.of(2, "two", "25", "A"),
+                        BookData.of(4, "four", "40", "B")),
                 collector::count);
 
         ChangeReport report = single();
@@ -167,7 +170,10 @@ public abstract class ChangeReportingScenarios {
         collector.clear();
 
         bookImport.run(
-                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                List.of(
+                        BookData.of(1, "one", "10.5", "A"),
+                        BookData.of(2, "two", "25", "A"),
+                        BookData.of(4, "four", "40", "B")),
                 collector::count);
         assertThatThrownBy(() -> bookImport.run(List.of(BookData.of(1, "one", "-1", "A")), collector::count))
                 .isInstanceOf(ImportFailedException.class);
@@ -210,7 +216,10 @@ public abstract class ChangeReportingScenarios {
         collector.clear();
 
         bookImport.run(
-                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                List.of(
+                        BookData.of(1, "one", "10.5", "A"),
+                        BookData.of(2, "two", "25", "A"),
+                        BookData.of(4, "four", "40", "B")),
                 collector::count);
         ChangeReport second = single();
 

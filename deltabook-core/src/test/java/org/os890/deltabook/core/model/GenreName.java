@@ -18,7 +18,7 @@ package org.os890.deltabook.core.model;
 import org.os890.deltabook.api.ReportConverter;
 
 /** A reference: gets the referenced genre (possibly a provider's proxy: through its getters). */
-class GenreName implements ReportConverter<Genre> {
+final class GenreName implements ReportConverter<Genre> {
 
     private GenreName() {}
 

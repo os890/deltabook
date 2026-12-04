@@ -184,7 +184,7 @@ class SnapshotsTest {
         assertThatThrownBy(() -> inTransaction(entityManager ->
                         Snapshots.take(entityManager, model, SnapshotFilter.where(Service.class, "e.hours = '9-17'"))))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("the query restriction of org.os890.deltabook.core.model.Service applies to no table");
+                .hasMessageContaining("the query restriction of " + Service.class.getName() + " applies to no table");
         assertThatThrownBy(() -> inTransaction(entityManager -> Snapshots.take(
                         entityManager,
                         model,
@@ -192,7 +192,8 @@ class SnapshotsTest {
                                 .and(SnapshotFilter.<Book>where(
                                         Book.class, (builder, book) -> builder.isNotNull(book.get("id")))))))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Book: its query restrictions mix Criteria restrictions and JPQL conditions; use one kind per table");
+                .hasMessage("Book: its query restrictions mix Criteria restrictions and JPQL conditions;"
+                        + " use one kind per table");
         assertThatThrownBy(() -> inTransaction(entityManager -> Snapshots.take(
                         entityManager,
                         model,

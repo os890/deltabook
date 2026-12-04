@@ -50,7 +50,9 @@ class SnapshotDiffAssertTest {
                           - B-200: sku=B-200, name=Banana, price=0.30
                         """);
         assertThat(diff).entity("Product").hasAdded("D-400").hasUpdated("A-100").hasRemoved("B-200");
-        assertThat(diff).entity("Product").updated("A-100").hasChangedColumns("price").hasChange("price", "0.50", "0.55");
+        assertThat(diff).entity("Product").updated("A-100")
+                .hasChangedColumns("price")
+                .hasChange("price", "0.50", "0.55");
         assertThat(diff).entity("Product").added("D-400").hasValue("name", "Date");
         assertThat(diff).entity("Product").removed("B-200").hasValue("price", "0.30");
         assertThat(SnapshotDiff.of(snapshot(), snapshot())).hasNoChanges().entity("Product").hasNoChanges();

@@ -108,7 +108,8 @@ public final class EntityFilter {
                 return jpa != null && !jpa.name().isBlank() ? jpa.name() : type.getSimpleName();
             }
         }
-        throw new IllegalArgumentException(entity.getName() + " is no reported entity (no @Reported on it or a super class)");
+        throw new IllegalArgumentException(
+                entity.getName() + " is no reported entity (no @Reported on it or a super class)");
     }
 
     private static Set<String> names(Class<?>... entities) {

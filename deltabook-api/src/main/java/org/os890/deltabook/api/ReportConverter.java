@@ -27,7 +27,8 @@ package org.os890.deltabook.api;
  * <pre>{@code
  * public class Money implements ReportConverter<BigDecimal> {
  *     public String toReport(BigDecimal value) {
- *         return value == null ? null : value.setScale(2, RoundingMode.HALF_UP).toPlainString();   // null: the null text
+ *         // null: the null text
+ *         return value == null ? null : value.setScale(2, RoundingMode.HALF_UP).toPlainString();
  *     }
  * }
  * }</pre>

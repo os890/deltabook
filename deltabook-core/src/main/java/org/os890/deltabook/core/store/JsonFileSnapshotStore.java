@@ -69,7 +69,9 @@ public class JsonFileSnapshotStore implements SnapshotStore {
 
     @Override
     public SnapshotWriter begin(StoreSettings settings) {
-        Path parent = settings.value(DIRECTORY).map(Path::of).orElseGet(() -> Path.of(System.getProperty("java.io.tmpdir")));
+        Path parent = settings.value(DIRECTORY)
+                .map(Path::of)
+                .orElseGet(() -> Path.of(System.getProperty("java.io.tmpdir")));
         int chunkRows = settings.intValue(CHUNK_ROWS, DEFAULT_CHUNK_ROWS);
         if (chunkRows < 1) {
             throw new IllegalArgumentException(CHUNK_ROWS + " must be at least 1, not " + chunkRows);

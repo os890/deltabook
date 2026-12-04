@@ -76,7 +76,8 @@ class SnapshotDiffTest {
     @Test
     void columnsMustMatch() {
         Snapshot before = new Snapshot(List.of(table("A", Map.of())));
-        Snapshot after = new Snapshot(List.of(new SnapshotTable("A", List.of(new Column("id", true)), new TreeMap<>())));
+        Snapshot after =
+                new Snapshot(List.of(new SnapshotTable("A", List.of(new Column("id", true)), new TreeMap<>())));
         assertThatThrownBy(() -> SnapshotDiff.of(before, after)).isInstanceOf(IllegalArgumentException.class);
     }
 

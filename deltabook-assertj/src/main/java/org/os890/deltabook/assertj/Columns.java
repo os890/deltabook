@@ -36,7 +36,8 @@ final class Columns {
                 return i;
             }
         }
-        failure.fail("Expected a column <%s> but the columns are %s", name, columns.stream().map(Column::name).toList());
+        failure.fail("Expected a column <%s> but the columns are %s",
+                name, columns.stream().map(Column::name).toList());
         throw new AssertionError("unreachable");
     }
 }

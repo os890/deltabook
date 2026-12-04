@@ -74,7 +74,12 @@ public final class ChangeReport {
     private Map<ReportKind, byte[]> workbooks;
 
     ChangeReport(
-            String name, Outcome outcome, SnapshotDiff diff, List<ReportError> errors, boolean closed, ColumnTags tags) {
+            String name,
+            Outcome outcome,
+            SnapshotDiff diff,
+            List<ReportError> errors,
+            boolean closed,
+            ColumnTags tags) {
         this(name, outcome, diff, errors, closed, tags, false);
     }
 
@@ -166,7 +171,9 @@ public final class ChangeReport {
         return workbooks;
     }
 
-    /** The workbooks of the reports of the entities the filter includes (the errors report unfiltered; rendered anew). */
+    /**
+     * The workbooks of the reports of the entities the filter includes (the errors report unfiltered; rendered anew).
+     */
     public Map<ReportKind, byte[]> workbooks(EntityFilter filter) {
         return Map.copyOf(ExcelReports.render(diff(filter).orElse(null), errors, tags));
     }

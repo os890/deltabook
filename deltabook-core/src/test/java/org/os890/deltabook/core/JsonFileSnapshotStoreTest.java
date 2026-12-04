@@ -82,13 +82,13 @@ class JsonFileSnapshotStoreTest {
     void filesAndMemoryGiveTheSameDiff() {
         StoreSettings files = JsonFileSnapshotStore.settings(directory, 3);
         List<SnapshotDiff> diffs = inTransaction(entityManager -> {
-            try (SnapshotSource memoryBefore = Snapshots.take(entityManager, model, SnapshotFilter.ALL, MEMORY, StoreSettings.NONE);
-                    SnapshotSource fileBefore = Snapshots.take(entityManager, model, SnapshotFilter.ALL, FILE, files)) {
+            try (SnapshotSource memoryBefore = take(entityManager, MEMORY, StoreSettings.NONE);
+                    SnapshotSource fileBefore = take(entityManager, FILE, files)) {
                 entityManager.find(Book.class, 4L).setPrice(new BigDecimal("44"));
                 entityManager.remove(entityManager.find(Book.class, 7L));
                 entityManager.persist(new Book(21L, "book \"21\" ä\n", BigDecimal.TEN, null, null));
-                try (SnapshotSource memoryAfter = Snapshots.take(entityManager, model, SnapshotFilter.ALL, MEMORY, StoreSettings.NONE);
-                        SnapshotSource fileAfter = Snapshots.take(entityManager, model, SnapshotFilter.ALL, FILE, files)) {
+                try (SnapshotSource memoryAfter = take(entityManager, MEMORY, StoreSettings.NONE);
+                        SnapshotSource fileAfter = take(entityManager, FILE, files)) {
                     assertThat(fileAfter).isInstanceOf(JsonFileSnapshot.class);
                     assertThat(fileAfter.size()).isEqualTo(memoryAfter.size());
                     return List.of(
@@ -158,6 +158,10 @@ class JsonFileSnapshotStoreTest {
     void atLeastOneEntryPerChunk() {
         assertThatThrownBy(() -> FILE.begin(JsonFileSnapshotStore.settings(directory, 0)))
                 .hasMessage("deltabook.snapshot.chunk-rows must be at least 1, not 0");
+    }
+
+    private SnapshotSource take(EntityManager entityManager, SnapshotStore store, StoreSettings settings) {
+        return Snapshots.take(entityManager, model, SnapshotFilter.ALL, store, settings);
     }
 
     private <T> T inTransaction(Function<EntityManager, T> work) {
