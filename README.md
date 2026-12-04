@@ -22,10 +22,26 @@ transaction completed: **added**, **updated** and **removed** entries, and the *
 Jakarta EE 11 and Java 21. The library uses only the specification APIs (CDI 4.1, JPA 3.2, JTA 2.0), with no
 provider classes. It is tested on Weld 6 and OpenWebBeans 4.1, with Hibernate ORM 7 as the JPA provider.
 
-What a snapshot contains is derived from the JPA metamodel and the annotations below: no list of entities or
-columns is handed in.
+What a snapshot contains is derived from the JPA metamodel and a few annotations: no list of entities or columns is
+handed in.
 
-## Usage
+**Contents:**
+- [Quick start](#quick-start)
+- [Use cases](#use-cases), from simple to complex:
+  1. [The changes of a business flow](#1-the-changes-of-a-business-flow)
+  2. [Business errors and rollbacks](#2-business-errors-and-rollbacks)
+  3. [Shaping the report](#3-shaping-the-report)
+  4. [Reading less](#4-reading-less)
+  5. [Several reports from one capture](#5-several-reports-from-one-capture)
+  6. [A full report (inventory)](#6-a-full-report-inventory)
+  7. [Large data: the file store or your own store](#7-large-data-the-file-store-or-your-own-store)
+  8. [Testing business flows](#8-testing-business-flows)
+  9. [Without CDI](#9-without-cdi)
+  10. [Resource-local or JTA](#10-resource-local-or-jta)
+- [Reference](#reference): report layout, converters, configuration, storage SPI, startup check, how it works, notes
+  and limits, modules, build and demo
+
+## Quick start
 
 ```xml
 <dependency>
@@ -33,110 +49,166 @@ columns is handed in.
     <artifactId>deltabook-cdi</artifactId>
     <version>0.1.0-SNAPSHOT</version>
 </dependency>
-<!-- a domain module that only needs the annotations: deltabook-api -->
 ```
 
-**1. Mark the entities**
+**1. Mark an entity:**
 
 ```java
 @Entity
-@Reported(order = 1)                 // part of every snapshot; sheet order; name = JPA entity name
-public class Product {
-    @Id @GeneratedValue Long id;     // no column: the entity has a @ReportKey
-    @ReportKey String sku;           // the key in the reports (default: the @Id)
-    String name;
-    @Reported(name = "Preis", order = 1, converter = Euro.class)  // column name, position, text (see below)
-    BigDecimal price;
-    @ManyToOne Category category;    // a reference shows the referenced entry's key
-    @Embedded Validity validity;     // flattened: validity.from, validity.to
-    @Version long version;           // never a column
-    @NotReported Instant lastImported; // excluded: would make every entry "updated"
+@Reported
+public class Book {
+    @Id Long id;
+    String title;
 }
 ```
 
-Every part of `@Reported` on an attribute is optional:
-- **`name`:** the column's name.
-- **`order`:** its position among the entity's columns. The ordered columns come first, the others follow in
-  declaration order. The order is scoped to the entity class, and key columns stay in front.
-- **`converter`** and **`nullText`:** see [Converters](#converters).
-
-**2. Capture the changes of a business flow**
+**2. Capture the changes around the business logic:**
 
 ```java
 @Inject ChangeReporting reporting;
 
 @Transactional
-public void importCatalog(List<ProductLine> lines) {
-    try (ChangeCapture capture = reporting.capture("catalog-import")) {    // snapshot before
+public void importBooks(List<BookData> books) {
+    try (ChangeCapture capture = reporting.capture("book-import")) {   // the snapshot before
         // ... any business logic ...
-        capture.addError(ReportError.of("the price must not be negative")
-                .on("Product", line.sku()).at("price").with("line", 12));
-        if (capture.hasErrors()) {
-            throw new ImportFailed();                                        // rollback → errors report only
-        }
-    }                                                                        // snapshot after, diff
+    }                                                                  // the snapshot after, the diff
 }
 ```
 
-With JTA (`@Transactional` in an application server), the report follows the transaction by itself. With a JPA
-**resource-local** transaction (typical for CDI SE), JPA has no completion callback, so the application signals it:
-
-```java
-reporting.commit(entityManager);    // instead of entityManager.getTransaction().commit(); also rollback(em)
-// or, after its own commit or rollback, e.g. in its transaction interceptor:
-reporting.completed(entityManager, committed);
-```
-
-Without that signal a resource-local capture produces no report. The demo's `TransactionInterceptor` shows the
-pattern.
-
-**Restricting a capture** (optional, combined with `and`; both snapshots use the same filter):
-
-```java
-SnapshotFilter.onlyTypes(Genre.class, Book.class)                    // other tables aren't read at all
-SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A"))   // JPQL condition, alias e
-SnapshotFilter.where(Book.class, (cb, t) -> cb.equal(t.get(Book_.genre).get(Genre_.code), "A"))   // Criteria
-SnapshotFilter.of(Book.class, t -> t.getGenre().getCode().equals("A"))     // Java callback per entity
-```
-
-- **Query restrictions** (`where`) are applied by the database, so only matching rows are read. A restriction of an
-  entity also applies to the tables of its reported subclasses. The restrictions of one table must be all JPQL or all
-  Criteria. A restriction that matches no table of the snapshot fails instead of being ignored.
-- **A Java callback** gets the entity, so the entries of the tables it tests are loaded into the persistence context.
-  Prefer a query restriction for large tables.
-- An entry that leaves or enters the filter's range during the flow shows up as removed or added.
-
-**3. Write the reports after the commit**
+**3. Write the reports once the transaction has committed:**
 
 ```java
 void write(@Observes ChangeReport report) {
-    report.writeTo(Path.of("reports"));   // catalog-import-added.xlsx, -updated.xlsx, -removed.xlsx, -errors.xlsx
+    report.writeTo(Path.of("reports"));   // book-import-added.xlsx, -updated.xlsx, -removed.xlsx
 }
 ```
 
-`ChangeReport` has `outcome()` (`COMMITTED`/`ROLLED_BACK`), `diff()`, `errors()`, `kinds()` (the reports that have
-entries), `workbooks()` (`Map<ReportKind, byte[]>`) and `write(kind, OutputStream)`.
+That's all with JTA, i.e. `@Transactional` in an application server: the report follows the transaction by itself.
+The `@Default EntityManager` bean must be the business flow's own, e.g. `@Produces @PersistenceContext EntityManager
+em;`. In CDI SE with a resource-local transaction, the application also signals the commit; see
+[use case 10](#10-resource-local-or-jta).
+
+## Use cases
+
+### 1. The changes of a business flow
+
+A capture takes a snapshot of every `@Reported` entity when it starts, and a second one when it is closed (inside the
+transaction). After the transaction completed, a `ChangeReport` event is fired:
 
 | Outcome | Reports |
 |---|---|
 | commit | added, updated, removed (each only with entries), errors (if any were added) |
 | rollback | errors (if any were added); the diff is discarded |
 
-An optional `ColumnTags` bean adds a second header row to the diff reports, e.g. the column names of an import format.
+`ChangeReport` has:
+- **State:** `name()`, `outcome()` (`COMMITTED`/`ROLLED_BACK`), `diff()` and `errors()`;
+- **Report kinds:** `kinds()` (the reports that have entries) and `isEmpty()`;
+- **Workbooks:** `workbooks()` (`Map<ReportKind, byte[]>`), `write(kind, OutputStream)`, and `writeTo(directory[,
+  baseName])`.
 
-**Several reports from one capture** (optional): an `EntityFilter` narrows a diff to entities, referenced by their
-classes rather than by names.
+The key of an entry is its `@Id` by default; an entry whose key appears only after the flow is added, one only before
+is removed, and one in both with different values is updated.
+
+### 2. Business errors and rollbacks
+
+The business code adds errors to the capture. They become the errors report, also after a rollback:
+
+```java
+@Transactional
+public void importBooks(List<BookData> books) {
+    try (ChangeCapture capture = reporting.capture("book-import")) {
+        for (BookData data : books) {
+            if (data.price().signum() < 0) {
+                capture.addError(ReportError.of("the price must not be negative")
+                        .on("Book", data.id())          // entity and key
+                        .at("price")                    // attribute
+                        .with("line", data.line()));    // any further columns
+                continue;
+            }
+            // ...
+        }
+        if (capture.hasErrors()) {
+            throw new ImportFailed();                   // rollback: the errors report only
+        }
+    }
+}
+```
+
+On a commit, the errors report comes with the diff reports. After a rollback there is no diff, only the errors. If
+the transaction is already marked for rollback when the capture is closed, no "after" snapshot is taken.
+
+### 3. Shaping the report
+
+Everything below is optional:
+
+```java
+@Entity
+@Reported(order = 1)                       // the sheet's position; name = the JPA entity name, or @Reported(name = …)
+public class Product {
+    @Id @GeneratedValue Long id;           // no column: the entity has a @ReportKey
+    @ReportKey String sku;                 // the key in the reports (several: a composite key)
+    String name;
+    @Reported(name = "Preis", order = 1, converter = Euro.class, nullText = "no price")
+    BigDecimal price;                      // column name, position, text, text of null
+    @ManyToOne Category category;          // a reference shows the referenced entry's key
+    @Embedded Validity validity;           // flattened: validity.from, validity.to
+    @Version long version;                 // never a column
+    @NotReported Instant lastImported;     // excluded: would make every entry "updated"
+}
+```
+
+- **Key:** `@ReportKey` (a business key) instead of the `@Id`: an entry deleted and inserted again with the same
+  business key is updated, not removed and added. Keys may be references (an entry keyed by its two ends).
+- **Columns:** basic attributes, embedded values (flattened) and to-one references, in declaration order. `@Version`,
+  collections and `@NotReported` attributes are no columns.
+- **Column name and order** (`@Reported(name, order)` on an attribute): the ordered columns come first, the others
+  follow in declaration order. The order is scoped to the entity class, and key columns stay in front.
+- **Texts:** a [converter](#converters) decides an attribute's text, and with it what counts as equal;
+  [`nullText`](#null-text) the text of `null` (`-` by default).
+- **A second header row:** an optional `ColumnTags` bean adds one to the diff reports, e.g. the column names of an
+  import format.
+- **Subclasses:** a subclass without its own `@Reported` is part of its superclass's table; with its own, it has a
+  table of its own.
+
+### 4. Reading less
+
+A `SnapshotFilter` restricts what both snapshots of a capture read:
+
+```java
+reporting.capture("import-A", SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A")));
+```
+
+| Filter | Effect |
+|---|---|
+| `SnapshotFilter.onlyTypes(Genre.class, Book.class)` | other tables aren't read at all |
+| `SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A"))` | a JPQL condition (alias `e`), applied by the database |
+| `SnapshotFilter.where(Book.class, (cb, b) -> cb.equal(b.get(Book_.genre).get(Genre_.code), "A"))` | the same, typesafe with JPA Criteria |
+| `SnapshotFilter.of(Book.class, b -> b.getGenre().getCode().equals("A"))` | a Java callback per entity |
+
+Filters combine with `and(...)`:
+- **Query restrictions** (`where`): only matching rows are read. A restriction of an entity also applies to the tables
+  of its reported subclasses. The restrictions of one table must be all JPQL or all Criteria. A restriction that
+  matches no table fails instead of being ignored.
+- **A Java callback** gets the entity, so the entries of the tables it tests are loaded into the persistence context.
+  Prefer a query restriction for large tables.
+- **Range changes:** an entry that leaves or enters the filter's range during the flow shows up as removed or added.
+
+### 5. Several reports from one capture
+
+An `EntityFilter` narrows a diff to entities, referenced by their classes rather than by names, e.g. one report per
+team:
 
 ```java
 EntityFilter books = EntityFilter.of(Book.class, Genre.class);   // or EntityFilter.excluding(AuditEntry.class)
 
-report.diff(books);                          // Optional<SnapshotDiff> of these entities
-report.kinds(books);  report.workbooks(books);
-report.writeTo(dir, "books", books);         // books-added.xlsx, … (the errors report is never filtered)
-
-SnapshotDiff.of(before, after, books);       // core: the other tables aren't read at all
-diff.filter(books);                          // narrow an existing diff
+void write(@Observes ChangeReport report) {
+    report.writeTo(dir, "books", books);    // books-added.xlsx, … (the errors report is never filtered)
+    report.writeTo(dir, "audit", EntityFilter.of(AuditEntry.class));
+}
 ```
+
+Also `report.diff(filter)`, `report.kinds(filter)`, `report.workbooks(filter)`, `write(kind, filter, out)`; in core
+`SnapshotDiff.of(before, after, filter)` (other tables aren't read at all) and `diff.filter(filter)`.
 
 - **Which table a class stands for:** the class itself if it has its own `@Reported`, otherwise its nearest reported
   superclass. A reported subclass has a table of its own and must be listed separately.
@@ -144,29 +216,169 @@ diff.filter(books);                          // narrow an existing diff
 - **Difference to `SnapshotFilter`:** a `SnapshotFilter` decides what a snapshot reads; an `EntityFilter` decides what
   a diff of two snapshots contains.
 
-**A full report** (optional) gives the same reports compared with an empty "before": everything in the database is
-added. Use it as an inventory, a baseline, or the first report of a new installation.
+### 6. A full report (inventory)
+
+The same reports compared with an empty "before": everything in the database is added. Use it as an inventory, a
+baseline, or the first report of a new installation.
 
 ```java
-ChangeReport full = reporting.fullReport("inventory");                 // @Default EntityManager
-ChangeReport books = reporting.fullReport(em, "books", SnapshotFilter.tables(EntityFilter.of(Book.class)));
+ChangeReport full = reporting.fullReport("inventory");                    // @Default EntityManager
 full.isFull();                       // true; COMMITTED, no errors, only ADDED
 full.writeTo(dir);                   // inventory-added.xlsx
 
+ChangeReport books = reporting.fullReport(em, "books", SnapshotFilter.tables(EntityFilter.of(Book.class)));
+
 // large databases: streamed from the snapshot store into the workbook, no diff in memory
 reporting.writeFullReport(em, "inventory", dir, SnapshotFilter.ALL, EntityFilter.of(Book.class));
-
-SnapshotDiff.full(snapshot);         // core: SnapshotDiff.of(Snapshot.EMPTY, snapshot)
 ```
 
 - **Transaction:** inside a transaction it also sees that transaction's changes. Outside one it reads the committed
   state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
-- **Streaming:** `writeFullReport` keeps memory at about one chunk with the `file` store, or any store that keeps its
-  rows outside the heap. Tables the `EntityFilter` excludes are not read at all.
+- **Streaming:** `writeFullReport` keeps memory at about one chunk with the [file store](#7-large-data-the-file-store-or-your-own-store),
+  or any store that keeps its rows outside the heap. Tables the `EntityFilter` excludes are not read at all.
 
-## Converters
+### 7. Large data: the file store or your own store
+
+By default both snapshots are kept in memory as text. For large tables, choose another store with one configuration
+entry (MicroProfile Config, or a system property):
+
+```properties
+deltabook.snapshot.storage=file
+deltabook.snapshot.directory=/var/tmp/deltabook   # default: java.io.tmpdir
+deltabook.snapshot.chunk-rows=10000                # entries per sorted chunk
+```
+
+**The file store** keeps memory low:
+- each table is sorted in chunks of at most `chunk-rows` entries (the only entries in memory);
+- the chunks are written as JSON with the Jakarta JSON Processing streaming API, then merged into one sorted JSON file
+  per table;
+- the diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
+  of two whole snapshots in memory;
+- the files are deleted right after the diff, after a rollback, and after a failure;
+- it needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
+
+**Your own store**, e.g. in a database:
+
+```java
+public class JdbcSnapshotStore implements SnapshotStore {
+    public String name() { return "jdbc"; }                    // deltabook.snapshot.storage=jdbc
+    public SnapshotWriter begin(StoreSettings settings) { … }  // settings.value("deltabook.snapshot.jdbc.url")
+}
+```
+
+Register it through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.core.spi.SnapshotStore`), or as a CDI
+bean of type `SnapshotStore`, which can get resources injected. The contract is in the
+[reference](#storage-spi); the tests have a complete `JdbcSnapshotStore`, which keeps the rows in a database table and
+only the sorted keys in memory.
+
+### 8. Testing business flows
+
+`deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
+`Assertions`, so one static import serves both:
+
+```java
+assertThat(report).isCommitted().hasNoErrors().hasKinds(ADDED, UPDATED, REMOVED)
+        .diff().hasText("""
+                Book: 1 added, 1 updated, 1 removed
+                  + 4: id=4, name=four, price=40, genre=B
+                  ~ 2: price 20 -> 25
+                  - 3: id=3, name=three, price=30, genre=B
+                """)
+        .entity("Book").updated("2").hasChange("price", "20", "25");
+assertThat(rolledBack).isRolledBack().hasErrors("the price must not be negative");
+assertThat(report).diff(EntityFilter.of(Genre.class)).hasNoChanges();
+assertThat(inventory).isFull().diff().hasCounts("Book", 3, 0, 0);
+```
+
+`hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs. Keys are
+given as their text, with key parts joined by `|`.
+
+### 9. Without CDI
+
+`deltabook-core` and `deltabook-excel` work on their own, with any JPA provider:
+
+```java
+SnapshotModel model = SnapshotModel.of(entityManagerFactory.getMetamodel());   // once per persistence unit
+
+entityManager.getTransaction().begin();
+Snapshot before = Snapshots.take(entityManager, model);              // or with a SnapshotFilter
+// ... business logic ...
+Snapshot after = Snapshots.take(entityManager, model);
+entityManager.getTransaction().commit();
+
+SnapshotDiff diff = SnapshotDiff.of(before, after);
+Map<ReportKind, byte[]> workbooks = ExcelReports.render(diff, List.of(), null);   // errors, column tags
+```
+
+With another store: `Snapshots.take(em, model, filter, store, settings)`, e.g. with
+`SnapshotStores.chosen(StoreSettings.systemProperties(), List.of())`. Close such a snapshot to release its data.
+
+### 10. Resource-local or JTA
+
+deltabook takes the transaction type from the persistence unit (`EntityManagerFactory.getTransactionType()`):
+
+- **JTA** (an application server, or a JTA transaction manager in CDI SE): the report follows the transaction by
+  itself, through the `TransactionSynchronizationRegistry`. It is taken from a CDI bean, or else from JNDI
+  (`java:comp/TransactionSynchronizationRegistry`).
+- **Resource-local** (typical for CDI SE): JPA has no completion callback, so the application signals the completion:
+
+  ```java
+  reporting.commit(entityManager);              // instead of entityManager.getTransaction().commit()
+  reporting.rollback(entityManager);            // instead of …rollback()
+  reporting.completed(entityManager, committed); // or after the application's own commit or rollback
+  ```
+
+  Without that signal a resource-local capture produces no report.
+
+A transaction interceptor for CDI SE, as in the demo (`deltabook-demo`, with a `@RequestScoped EntityManager`
+producer):
+
+```java
+@Interceptor @InTransaction @Priority(Interceptor.Priority.APPLICATION)
+public class TransactionInterceptor {
+    @Inject EntityManager entityManager;
+    @Inject ChangeReporting reporting;
+
+    @AroundInvoke
+    Object inTransaction(InvocationContext invocation) throws Exception {
+        entityManager.getTransaction().begin();
+        try {
+            Object result = invocation.proceed();
+            reporting.commit(entityManager);
+            return result;
+        } catch (Exception | Error e) {
+            reporting.rollback(entityManager);
+            throw e;
+        }
+    }
+}
+```
+
+Either way, the capture's `EntityManager` must be the business flow's own:
+- **`capture(name)`** uses the `@Default EntityManager` bean. That bean must be contextual, e.g. a container-managed
+  transaction-scoped one, or one the application produces as `@RequestScoped`.
+- **`capture(entityManager, name[, filter])`** takes it explicitly.
+
+## Reference
+
+### Reports
+
+Every cell is text, so long numbers and canonical values stay exact. The workbooks are written with POI's streaming
+API.
+
+- **added / removed**: the first sheet is `contents` (sheet, entity, entries). Then one sheet per entity that has
+  entries: a frozen, bold header row (key columns grey) and one row per entry in key order.
+- **updated**: same layout, plus a leading `row` column. Each entry gets an `old` row and a `new` row, and the changed
+  cells are yellow.
+- **errors**: one sheet `errors` with `entity`, `key`, `field`, `message`, plus every detail name used by
+  `ReportError.with(...)`.
+
+Values are the converters' texts (`-` for `null` unless [configured](#null-text)). Keys sort numerically where
+possible (`9` before `10`).
+
+### Converters
 
 A `ReportConverter<T>` turns an attribute's value into its text in the reports. That text is also what the diff
 compares and what keys are built from, so a converter decides when two values count as equal: one that rounds hides
@@ -186,8 +398,7 @@ public class Euro implements ReportConverter<BigDecimal> {
 - **On the entity** (`@Reported(converter = Trimmed.class)`): the converter of every basic attribute of the entity
   (also inside embedded values) whose type it accepts and that has no converter of its own.
 - **Default** (`DefaultReportConverter`): `null` is the null text (`-`, see below), every other value its
-  `toString`. The exceptions are
-  values whose `toString` isn't stable or canonical:
+  `toString`. The exceptions are values whose `toString` isn't stable or canonical:
   - decimals lose trailing zeros and never use exponents (`10.50` → `10.5`);
   - enums are their name;
   - `byte[]` is Base64, and other arrays list their elements;
@@ -221,65 +432,36 @@ public class Offer {
 - **Custom converters** are still called with `null`. Return `null` to get the configured null text, or return a text
   of your own.
 
-## Reports
+### Configuration
 
-Every cell is text, so long numbers and canonical values stay exact. The workbooks are written with POI's streaming
-API.
+Read through MicroProfile Config when its API and an implementation are present (a live system property also counts),
+otherwise from system properties. Read on every use, so changes take effect.
 
-- **added / removed**: the first sheet is `contents` (sheet, entity, entries). Then one sheet per entity that has
-  entries: a frozen, bold header row (key columns grey) and one row per entry in key order.
-- **updated**: same layout, plus a leading `row` column. Each entry gets an `old` row and a `new` row, and the changed
-  cells are yellow.
-- **errors**: one sheet `errors` with `entity`, `key`, `field`, `message`, plus every detail name used by
-  `ReportError.with(...)`.
-
-Values are the converters' texts (`-` for `null` unless [configured](#null-text)). Keys sort
-numerically where possible (`9` before `10`).
-
-## Snapshot storage
-
-By default, snapshots are kept in memory. For large tables they can be kept somewhere else: the storage is an SPI,
-and the configuration entry `deltabook.snapshot.storage` chooses the store per capture. The entry is read through
-MicroProfile Config; without an implementation of it, from system properties.
-
-| Store | `deltabook.snapshot.storage` | Settings |
+| Entry | Default | Meaning |
 |---|---|---|
-| in memory (default) | `memory` | - |
-| JSON files | `file` | `deltabook.snapshot.directory` (default `java.io.tmpdir`), `deltabook.snapshot.chunk-rows` (default 10000) |
-| your own | its `name()` | whatever it reads from its `StoreSettings` |
+| `deltabook.snapshot.storage` | `memory` | the snapshot store: `memory`, `file`, or a custom store's `name()` |
+| `deltabook.snapshot.directory` | `java.io.tmpdir` | the file store's directory (one subdirectory per snapshot) |
+| `deltabook.snapshot.chunk-rows` | `10000` | the file store's entries per sorted chunk |
+| `deltabook.validate` | `true` | `false` turns the [startup check](#startup-check) off |
 
-**The file store** keeps memory low:
-- each table is sorted in chunks of at most `chunk-rows` entries (the only entries in memory);
-- the chunks are written as JSON with the Jakarta JSON Processing streaming API, then merged into one sorted JSON file
-  per table (`{"entity": …, "columns": […], "rows": [[…], …]}`);
-- the diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
-  of two whole snapshots in memory;
-- the files are deleted right after the diff, after a rollback, and after a failure;
-- it needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
+A custom store reads its own entries from the `StoreSettings` it gets.
 
-**A custom store**, e.g. in a database, implements `org.os890.deltabook.core.spi.SnapshotStore`:
+### Storage SPI
 
-```java
-public class JdbcSnapshotStore implements SnapshotStore {
-    public String name() { return "jdbc"; }                    // deltabook.snapshot.storage=jdbc
-    public SnapshotWriter begin(StoreSettings settings) { … }  // settings.value("deltabook.snapshot.jdbc.url")
-}
-```
+A store implements `org.os890.deltabook.core.spi.SnapshotStore`:
 
-- **Contract:** a `SnapshotWriter` gets the tables one after the other. Each table's `TableWriter` gets its rows in any
-  order, and `finish()` returns a `TableSource` that reads them back in key order (`Key.compareTo`). Closing the
-  finished `SnapshotSource` releases the stored data; `abort()` releases it after a failure.
+- **Selection:** its `name()` is the value of `deltabook.snapshot.storage`. A CDI bean of type `SnapshotStore` wins over
+  a `ServiceLoader` store of the same name. The built-in stores, `memory` and `file`, are registered the same way.
+- **Writing:** `begin(settings)` returns a `SnapshotWriter` that gets the tables one after the other. Each table's
+  `TableWriter` gets its rows in any order.
+- **Reading:** `TableWriter.finish()` returns a `TableSource` that reads the rows back in key order (`Key.compareTo`).
+- **Releasing:** closing the finished `SnapshotSource` releases the stored data; `SnapshotWriter.abort()` releases it
+  after a failure.
 - **Duplicate keys** may be reported while writing (`TableWriter.duplicateKey`). The diff also checks for duplicates
   and for keys out of order.
-- **Registration:** through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.core.spi.SnapshotStore`), or as
-  a CDI bean of type `SnapshotStore`, which can get resources injected and wins over a ServiceLoader store of the same
-  name.
-- **Example:** the tests have `JdbcSnapshotStore`. It keeps the rows in a database table and only the sorted keys in
-  memory.
+- **Threads:** one store instance serves every capture, so it must be stateless or thread-safe.
 
-Without CDI: `Snapshots.take(em, model, filter, store, settings)` and `SnapshotStores.chosen(settings, List.of())`.
-
-## Startup check
+### Startup check
 
 `deltabook-cdi` registers a portable extension. At `AfterDeploymentValidation` it builds the snapshot model of every
 persistence unit behind an `EntityManagerFactory` or `EntityManager` bean, with any qualifier, activating a request
@@ -290,47 +472,26 @@ context for a request-scoped one.
   every container puts it into its exception.
 - **Unavailable beans don't:** a bean that can't be created at startup is skipped with a warning.
 - **Reuse:** the models are kept for the captures.
-- **Opt-out:** set the configuration entry `deltabook.validate=false` (MicroProfile Config, or a system property).
+- **Opt-out:** `deltabook.validate=false`.
 
-## Testing business flows
-
-`deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
-`Assertions`, so one static import serves both:
-
-```java
-assertThat(report).isCommitted().hasNoErrors().hasKinds(ADDED, UPDATED, REMOVED)
-        .diff().hasText("""
-                Book: 1 added, 1 updated, 1 removed
-                  + 4: id=4, name=four, price=40, genre=B
-                  ~ 2: price 20 -> 25
-                  - 3: id=3, name=three, price=30, genre=B
-                """)
-        .entity("Book").updated("2").hasChange("price", "20", "25");
-assertThat(rolledBack).isRolledBack().hasErrors("the price must not be negative");
-```
-
-`hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs. Keys are
-given as their text, with key parts joined by `|`.
-
-## How it works
+### How it works
 
 - **Snapshot model** (`SnapshotModel.of(metamodel)`, built once per persistence unit from the JPA metamodel): it
-  covers every entity with a class-level `@Reported`. A subclass without its own `@Reported` is part of its
-  superclass's table. Supported attributes are basic attributes, embedded values, to-one references, `@IdClass` and
-  `@EmbeddedId` keys, and both field and property access.
+  covers every entity with a class-level `@Reported`. Supported attributes are basic attributes, embedded values,
+  to-one references, `@IdClass` and `@EmbeddedId` keys, and both field and property access.
 - **Snapshots** (`Snapshots.take`, JPA API only):
-  - The caller's `EntityManager` is flushed first, so the snapshot sees the transaction's uncommitted state.
+  - Inside a transaction, the caller's `EntityManager` is flushed first, so the snapshot sees the transaction's
+    uncommitted state.
   - Each table is read by one **projection query** of its column values, with to-one references left-joined and
     `TYPE(e)` when reported subclasses have tables of their own.
   - A projection returns values, not entities, so the caller's persistence context stays untouched (apart from the
-    Java filter and reference converters, see above). A snapshot holds only text.
+    Java filter and reference converters). A snapshot holds only text, in the configured store.
+- **The diff** merges two snapshots table by table, in key order, as streams.
 - **After the transaction:**
-  - **JTA vs. resource-local** is decided by the persistence unit's transaction type
-    (`EntityManagerFactory.getTransactionType()`, JPA 3.2). Providers may hand out an `EntityTransaction` even for a
-    JTA unit, so that isn't a reliable signal.
-  - **JTA:** a `Synchronization` registered with the `TransactionSynchronizationRegistry`, taken from a CDI bean or
-    from JNDI at `java:comp/TransactionSynchronizationRegistry`.
-  - **Resource-local:** the application's signal (see above).
+  - **JTA vs. resource-local** is decided by the persistence unit's transaction type. Providers may hand out an
+    `EntityTransaction` even for a JTA unit, so that isn't a reliable signal.
+  - **JTA:** a `Synchronization` registered with the `TransactionSynchronizationRegistry`.
+  - **Resource-local:** the application's signal.
   - It deliberately doesn't use `@Observes(during = AFTER_SUCCESS)`. Without a JTA integration of the CDI container
     (plain Weld SE or OpenWebBeans SE), transactional observers are notified immediately, before the commit.
   - The `ChangeReport` event fires synchronously in the completing thread. An exception in an observer is logged,
@@ -338,35 +499,32 @@ given as their text, with key parts joined by `|`.
 - **Client proxies:** the model cache is keyed by `em.getEntityManagerFactory()`, which returns the real factory even
   through a CDI client proxy. `unwrap` doesn't, because Weld replaces a returned `this` with the proxy.
 
-## Notes and limits
+### Notes and limits
 
-- The `EntityManager` must be the business flow's own:
-  - **No argument:** `capture(name)` uses the `@Default EntityManager` bean. That bean must be contextual, e.g. a
-    container-managed transaction-scoped one, or one the application produces as `@RequestScoped`.
-  - **Explicit:** otherwise pass it with `capture(entityManager, name, filter)`.
 - A capture needs an active transaction. Close it inside the transaction; changes made after `close()` are not part
-  of the diff. If the transaction is already marked for rollback, `close()` takes no snapshot.
+  of the diff.
 - The snapshot reads every row of every reported entity that the filter doesn't exclude. With the default memory
-  store it keeps them as text in memory, twice. For large tables, use query restrictions and/or the
-  [file store](#snapshot-storage). The diff itself always stays in memory.
+  store it keeps them as text in memory, twice. For large tables, use query restrictions and/or the file store. The
+  diff itself always stays in memory.
 - Bulk `UPDATE`/`DELETE` statements are visible, because the snapshot reads the database state.
 - The reports are produced after the commit, so a failure while writing them can't roll the data back.
 - With `-Xlint:try`, javac warns about a try-with-resources capture that the block never references. Use
   `@SuppressWarnings("try")` or reference the capture, e.g. for `addError`.
 - **Tested** on Weld SE and OpenWebBeans SE, with Hibernate and H2:
   - resource-local transactions;
-  - JTA with the Geronimo transaction manager (`JtaScenarios`: commit, updates, rollback, marked for rollback, no
-    transaction), where deltabook follows the transaction through its `TransactionSynchronizationRegistry` without any
-    signal from the application.
+  - JTA with the Geronimo transaction manager (commit, updates, rollback, marked for rollback, no transaction), where
+    deltabook follows the transaction through its `TransactionSynchronizationRegistry` without any signal from the
+    application;
+  - the memory and file stores, a custom `ServiceLoader` store (JDBC) and a CDI-bean store.
 - **Not tested yet:** the JNDI lookup of the registry (the tests provide it as a CDI bean), a full application
   server, and JPA providers other than Hibernate.
 
-## Modules
+### Modules
 
 | Module | Contents | Dependencies |
 |---|---|---|
 | `deltabook-api` | `@Reported`, `@ReportKey`, `@NotReported`, `ReportConverter`, `DefaultReportConverter` | none |
-| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `ReportError`; the storage SPI (`spi`) and the memory and file stores (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
+| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`) and the memory and file stores (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
 | `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
@@ -374,7 +532,9 @@ given as their text, with key parts joined by `|`.
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
 
-## Build and demo
+A domain module that only needs the annotations depends on `deltabook-api`.
+
+### Build and demo
 
 ```
 ./mvnw clean verify                         # all modules and tests (Weld and OpenWebBeans)
