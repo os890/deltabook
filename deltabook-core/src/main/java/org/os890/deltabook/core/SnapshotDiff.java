@@ -147,6 +147,19 @@ public record SnapshotDiff(List<EntityDiff> entities) {
 
     private static final SnapshotTable EMPTY = new SnapshotTable("", List.of(), new java.util.TreeMap<>());
 
+    /**
+     * The full diff of a snapshot: compared with an empty snapshot, every entry is added (a full report of what is in
+     * the database).
+     */
+    public static SnapshotDiff full(SnapshotSource snapshot) {
+        return of(Snapshot.EMPTY, snapshot, EntityFilter.ALL);
+    }
+
+    /** The full diff of the entities the filter includes. */
+    public static SnapshotDiff full(SnapshotSource snapshot, EntityFilter filter) {
+        return of(Snapshot.EMPTY, snapshot, filter);
+    }
+
     /** The diff of the entities the filter includes. */
     public SnapshotDiff filter(EntityFilter filter) {
         return new SnapshotDiff(entities.stream().filter(diff -> filter.includes(diff.entity())).toList());

@@ -24,11 +24,13 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 
 import org.os890.deltabook.cdi.ChangeCapture;
+import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.cdi.ChangeReporting;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.tests.infra.InTransaction;
-import org.os890.deltabook.tests.model.Note;
 import org.os890.deltabook.tests.model.Book;
+import org.os890.deltabook.tests.model.Genre;
+import org.os890.deltabook.tests.model.Note;
 
 /**
  * A business flow: the delivered books replace the stored ones (of the delivered genres' codes when a genre filter is
@@ -81,6 +83,20 @@ public class BookImport {
         try (ChangeCapture capture = reporting.capture("query-import-" + genre, onlyGenre)) {
             BookUpdates.apply(entityManager, books, capture, genre, false);
         }
+    }
+
+    /** The full report with the request's {@code EntityManager}, outside of a transaction. */
+    @ActivateRequestContext
+    public ChangeReport fullReport(String name) {
+        return reporting.fullReport(name);
+    }
+
+    /** The full report inside a transaction that has just added a genre (committed afterwards). */
+    @ActivateRequestContext
+    @InTransaction
+    public ChangeReport fullReportWithNewGenre(String code) {
+        entityManager.persist(new Genre(code, "Genre " + code));
+        return reporting.fullReport("inside");
     }
 
     /** Leaves the capture open: the commit gets a report without a diff. */

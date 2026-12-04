@@ -183,6 +183,27 @@ public interface SnapshotFilter {
         };
     }
 
+    /** Only the tables of the entities the entity filter includes (the others are not read); every entry of them. */
+    static SnapshotFilter tables(EntityFilter entities) {
+        Objects.requireNonNull(entities, "entities");
+        return new SnapshotFilter() {
+            @Override
+            public boolean includes(Object entity) {
+                return true;
+            }
+
+            @Override
+            public boolean includesType(Class<?> entityType) {
+                return entities.includes(entityType);
+            }
+
+            @Override
+            public boolean testsEntities(Class<?> tableType) {
+                return false;
+            }
+        };
+    }
+
     /** Both filters: an entry (a table) is included when both include it; the restrictions of both apply. */
     default SnapshotFilter and(SnapshotFilter other) {
         Objects.requireNonNull(other, "other");

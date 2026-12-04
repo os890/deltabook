@@ -69,16 +69,38 @@ public final class ChangeReport {
 
     private final ColumnTags tags;
 
+    private final boolean full;
+
     private Map<ReportKind, byte[]> workbooks;
 
     ChangeReport(
             String name, Outcome outcome, SnapshotDiff diff, List<ReportError> errors, boolean closed, ColumnTags tags) {
+        this(name, outcome, diff, errors, closed, tags, false);
+    }
+
+    ChangeReport(
+            String name,
+            Outcome outcome,
+            SnapshotDiff diff,
+            List<ReportError> errors,
+            boolean closed,
+            ColumnTags tags,
+            boolean full) {
         this.name = name;
         this.outcome = outcome;
         this.diff = diff;
         this.errors = List.copyOf(errors);
         this.closed = closed;
         this.tags = tags;
+        this.full = full;
+    }
+
+    /**
+     * Whether this is a full report ({@link ChangeReporting#fullReport}): every entry of the database as added, not the
+     * changes of a business flow.
+     */
+    public boolean isFull() {
+        return full;
     }
 
     /** The name of the business flow. */
@@ -201,10 +223,11 @@ public final class ChangeReport {
 
     @Override
     public String toString() {
-        return "ChangeReport[" + name + ", " + outcome + ", " + kinds() + ", " + errors.size() + " errors]";
+        return "ChangeReport[" + name + ", " + (full ? "full" : outcome) + ", " + kinds() + ", " + errors.size()
+                + " errors]";
     }
 
-    private static String fileName(String name) {
+    static String fileName(String name) {
         String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
         return safe.isEmpty() ? "report" : safe;
     }

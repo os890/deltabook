@@ -38,8 +38,12 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 
 import org.os890.deltabook.core.Column;
 import org.os890.deltabook.core.EntityDiff;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.RowCursor;
 import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.core.SnapshotSource;
+import org.os890.deltabook.core.TableSource;
 import org.os890.deltabook.core.UpdatedRow;
 
 /**
@@ -134,6 +138,37 @@ public final class ExcelReports {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         write(kind, diff, errors, null, out);
         return out.toByteArray();
+    }
+
+    /**
+     * Writes the full report of a snapshot (the layout of the added report: every entry) straight from its tables, as
+     * a stream: with a stored snapshot, memory stays low however many entries there are. The stream is not closed.
+     */
+    public static void writeFull(SnapshotSource snapshot, EntityFilter filter, ColumnTags tags, OutputStream out) {
+        write(out, workbook -> {
+            Styles styles = new Styles(workbook);
+            Contents contents = new Contents(workbook, styles);
+            SheetNames names = new SheetNames();
+            for (TableSource table : snapshot.tables()) {
+                if (!filter.includes(table.entity()) || table.size() == 0) {
+                    continue;
+                }
+                String name = names.forEntity(table.entity());
+                Sheet sheet = workbook.createSheet(name);
+                int next = headers(sheet, table.entity(), table.columns(), tags, null, styles);
+                try (RowCursor rows = table.cursor()) {
+                    while (rows.hasNext()) {
+                        textRow(sheet.createRow(next++), 0, rows.next().values(), null, null);
+                    }
+                }
+                contents.add(List.of(name, table.entity(), Integer.toString(table.size())));
+            }
+        });
+    }
+
+    /** Whether the full report of the snapshot has entries (of the entities the filter includes). */
+    public static boolean hasEntries(SnapshotSource snapshot, EntityFilter filter) {
+        return snapshot.tables().stream().anyMatch(table -> filter.includes(table.entity()) && table.size() > 0);
     }
 
     private static void rows(

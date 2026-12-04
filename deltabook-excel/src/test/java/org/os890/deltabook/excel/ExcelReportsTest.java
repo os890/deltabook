@@ -33,6 +33,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.core.Column;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.Snapshot;
@@ -126,6 +127,30 @@ class ExcelReportsTest {
                             List.of("Book", "4711", "price", "price must be positive", "12", ""),
                             List.of("", "", "", "unknown file", "3", "a.xml"));
         }
+    }
+
+    @Test
+    void theStreamedFullReportIsTheAddedReportOfTheFullDiff() throws IOException {
+        Snapshot snapshot = new Snapshot(List.of(
+                table("Book", row("2", "two", "20"), row("1", "one", "10")), table("Empty"), table("Genre", row("A", "a", "0"))));
+        java.io.ByteArrayOutputStream streamed = new java.io.ByteArrayOutputStream();
+
+        ExcelReports.writeFull(snapshot, EntityFilter.ALL, null, streamed);
+
+        byte[] fromDiff = ExcelReports.added(SnapshotDiff.full(snapshot));
+        try (Workbook expected = read(fromDiff);
+                Workbook actual = read(streamed.toByteArray())) {
+            List<String> sheets = new ArrayList<>();
+            actual.forEach(sheet -> sheets.add(sheet.getSheetName()));
+            assertThat(sheets).containsExactly("contents", "Book", "Genre");
+            for (String sheet : sheets) {
+                assertThat(cells(actual.getSheet(sheet))).isEqualTo(cells(expected.getSheet(sheet)));
+            }
+            assertThat(cells(actual.getSheet("Book")))
+                    .containsExactly(List.of("id", "name", "price"), List.of("1", "one", "10"), List.of("2", "two", "20"));
+        }
+        assertThat(ExcelReports.hasEntries(snapshot, EntityFilter.ALL)).isTrue();
+        assertThat(ExcelReports.hasEntries(new Snapshot(List.of(table("Empty"))), EntityFilter.ALL)).isFalse();
     }
 
     @Test

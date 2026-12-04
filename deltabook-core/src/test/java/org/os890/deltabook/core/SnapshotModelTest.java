@@ -24,9 +24,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import org.os890.deltabook.core.model.Book;
 import org.os890.deltabook.core.model.Holiday;
 import org.os890.deltabook.core.model.Note;
-import org.os890.deltabook.core.model.Book;
 
 class SnapshotModelTest {
 

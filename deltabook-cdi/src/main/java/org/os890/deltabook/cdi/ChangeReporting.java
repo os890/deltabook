@@ -15,7 +15,9 @@
  */
 package org.os890.deltabook.cdi;
 
+import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -31,12 +33,18 @@ import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.transaction.Status;
 import jakarta.transaction.TransactionSynchronizationRegistry;
 
+import org.os890.deltabook.core.EntityFilter;
+import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.SnapshotModel;
+import org.os890.deltabook.core.SnapshotSource;
+import org.os890.deltabook.core.Snapshots;
 import org.os890.deltabook.core.spi.SnapshotStore;
 import org.os890.deltabook.core.spi.SnapshotStores;
 import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.excel.ExcelReports;
+import org.os890.deltabook.excel.ReportKind;
 
 /**
  * Starts the {@link ChangeCapture}s of business flows, with the spec APIs only (JPA, JTA, CDI). The snapshot model of a
@@ -105,11 +113,15 @@ public class ChangeReporting {
 
     /** Starts a capture restricted by the filter with the {@code @Default EntityManager}. */
     public ChangeCapture capture(String name, SnapshotFilter filter) {
+        return capture(defaultEntityManager(), name, filter);
+    }
+
+    private EntityManager defaultEntityManager() {
         if (!entityManagers.isResolvable()) {
             throw new IllegalStateException("there is no (single) @Default EntityManager bean; hand the business "
-                    + "flow's EntityManager to ChangeReporting.capture(EntityManager, String, SnapshotFilter)");
+                    + "flow's EntityManager to the methods of ChangeReporting that take one");
         }
-        return capture(entityManagers.get(), name, filter);
+        return entityManagers.get();
     }
 
     /** Starts a capture of every reported entity with the given {@code EntityManager}. */
@@ -136,6 +148,69 @@ public class ChangeReporting {
                 new ChangeCapture(name, entityManager, model(entityManager), filter, transaction, store, settings);
         transaction.register(new CaptureCompletion(capture, reports, this::columnTags));
         return capture;
+    }
+
+    /** The full report of everything the reported entities hold, with the {@code @Default EntityManager}. */
+    public ChangeReport fullReport(String name) {
+        return fullReport(name, SnapshotFilter.ALL);
+    }
+
+    /** The full report of what the filter includes, with the {@code @Default EntityManager}. */
+    public ChangeReport fullReport(String name, SnapshotFilter filter) {
+        return fullReport(defaultEntityManager(), name, filter);
+    }
+
+    /**
+     * A full report: the same reports as of a capture, compared with an empty snapshot, so every entry in the database
+     * (that the filter includes) is added. Inside a transaction it also sees the transaction's changes, outside the
+     * committed state. Returned, not fired as an event (observers of changes would see a huge change). The diff is in
+     * memory; for a large database see {@link #writeFullReport}.
+     */
+    public ChangeReport fullReport(EntityManager entityManager, String name, SnapshotFilter filter) {
+        Objects.requireNonNull(name, "name");
+        StoreSettings settings = DeltabookConfig.settings();
+        try (SnapshotSource snapshot = Snapshots.take(
+                entityManager, model(entityManager), filter, SnapshotStores.chosen(settings, stores), settings)) {
+            return new ChangeReport(
+                    name, ChangeReport.Outcome.COMMITTED, SnapshotDiff.full(snapshot), List.of(), true, columnTags(), true);
+        }
+    }
+
+    /** Writes the full report of the entities the filter includes to the directory, with the {@code @Default EntityManager}. */
+    public List<Path> writeFullReport(String name, Path directory, EntityFilter entities) {
+        return writeFullReport(defaultEntityManager(), name, directory, SnapshotFilter.ALL, entities);
+    }
+
+    /**
+     * Writes the full report as {@code <name>-added.xlsx} (if there are entries) straight from the snapshot, as a
+     * stream: no diff in memory, and with the {@code file} store (or another store that keeps its rows outside of the
+     * heap) only a chunk of entries in memory, however large the database. The tables the entity filter excludes are
+     * not read.
+     *
+     * @return the written file, or none
+     */
+    public List<Path> writeFullReport(
+            EntityManager entityManager, String name, Path directory, SnapshotFilter filter, EntityFilter entities) {
+        Objects.requireNonNull(name, "name");
+        StoreSettings settings = DeltabookConfig.settings();
+        try (SnapshotSource snapshot = Snapshots.take(
+                entityManager,
+                model(entityManager),
+                filter.and(SnapshotFilter.tables(entities)),
+                SnapshotStores.chosen(settings, stores),
+                settings)) {
+            if (!ExcelReports.hasEntries(snapshot, entities)) {
+                return List.of();
+            }
+            java.nio.file.Files.createDirectories(directory);
+            Path file = directory.resolve(ChangeReport.fileName(name) + "-" + ReportKind.ADDED.id() + ".xlsx");
+            try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(file)) {
+                ExcelReports.writeFull(snapshot, entities, columnTags(), out);
+            }
+            return List.of(file);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     /**

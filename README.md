@@ -144,6 +144,28 @@ diff.filter(books);                          // narrow an existing diff
 - **Difference to `SnapshotFilter`:** a `SnapshotFilter` decides what a snapshot reads; an `EntityFilter` decides what
   a diff of two snapshots contains.
 
+**A full report** (optional) gives the same reports compared with an empty "before": everything in the database is
+added. Use it as an inventory, a baseline, or the first report of a new installation.
+
+```java
+ChangeReport full = reporting.fullReport("inventory");                 // @Default EntityManager
+ChangeReport books = reporting.fullReport(em, "books", SnapshotFilter.tables(EntityFilter.of(Book.class)));
+full.isFull();                       // true; COMMITTED, no errors, only ADDED
+full.writeTo(dir);                   // inventory-added.xlsx
+
+// large databases: streamed from the snapshot store into the workbook, no diff in memory
+reporting.writeFullReport(em, "inventory", dir, SnapshotFilter.ALL, EntityFilter.of(Book.class));
+
+SnapshotDiff.full(snapshot);         // core: SnapshotDiff.of(Snapshot.EMPTY, snapshot)
+```
+
+- **Transaction:** inside a transaction it also sees that transaction's changes. Outside one it reads the committed
+  state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
+- **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
+  change to them.
+- **Streaming:** `writeFullReport` keeps memory at about one chunk with the `file` store, or any store that keeps its
+  rows outside the heap. Tables the `EntityFilter` excludes are not read at all.
+
 ## Converters
 
 A `ReportConverter<T>` turns an attribute's value into its text in the reports. That text is also what the diff

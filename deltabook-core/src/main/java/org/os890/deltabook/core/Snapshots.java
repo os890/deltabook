@@ -90,7 +90,10 @@ public final class Snapshots {
         Objects.requireNonNull(filter, "filter");
         Objects.requireNonNull(store, "store");
         Objects.requireNonNull(settings, "settings");
-        entityManager.flush();
+        if (entityManager.isJoinedToTransaction()) {
+            // the transaction's changes so far; outside of a transaction: the committed state
+            entityManager.flush();
+        }
         List<SnapshotModel.Table<?>> included = model.tables().stream()
                 .filter(table -> filter.includesType(table.type()))
                 .toList();

@@ -26,6 +26,9 @@ import java.util.stream.Stream;
  */
 public record Snapshot(List<SnapshotTable> tables) implements SnapshotSource {
 
+    /** No table: the "before" of a full report, in which every entry is added. */
+    public static final Snapshot EMPTY = new Snapshot(List.of());
+
     public Snapshot {
         tables = List.copyOf(tables);
     }

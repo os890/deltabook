@@ -37,13 +37,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import org.os890.deltabook.core.model.Book;
+import org.os890.deltabook.core.model.Genre;
 import org.os890.deltabook.core.spi.SnapshotStore;
 import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.core.store.JsonFileSnapshot;
 import org.os890.deltabook.core.store.JsonFileSnapshotStore;
 import org.os890.deltabook.core.store.JsonFileTable;
 import org.os890.deltabook.core.store.MemorySnapshotStore;
-import org.os890.deltabook.core.model.Genre;
 
 class JsonFileSnapshotStoreTest {
 

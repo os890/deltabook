@@ -30,11 +30,11 @@ import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.ImportFailedException;
 import org.os890.deltabook.tests.flow.ReportCollector;
-import org.os890.deltabook.tests.flow.BookData;
-import org.os890.deltabook.tests.jta.JtaPersistence;
 import org.os890.deltabook.tests.jta.JtaBookImport;
+import org.os890.deltabook.tests.jta.JtaPersistence;
 import org.os890.deltabook.tests.model.Book;
 
 /**

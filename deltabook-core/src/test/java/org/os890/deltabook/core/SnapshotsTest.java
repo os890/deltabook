@@ -30,15 +30,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.core.model.Assignment;
+import org.os890.deltabook.core.model.Book;
 import org.os890.deltabook.core.model.Bundle;
+import org.os890.deltabook.core.model.Genre;
 import org.os890.deltabook.core.model.Holiday;
 import org.os890.deltabook.core.model.Note;
 import org.os890.deltabook.core.model.Offer;
 import org.os890.deltabook.core.model.Product;
 import org.os890.deltabook.core.model.Rate;
 import org.os890.deltabook.core.model.Service;
-import org.os890.deltabook.core.model.Book;
-import org.os890.deltabook.core.model.Genre;
 import org.os890.deltabook.core.model.Validity;
 
 class SnapshotsTest {

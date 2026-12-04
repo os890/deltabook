@@ -21,21 +21,31 @@ import static org.os890.deltabook.assertj.DeltabookAssertions.assertThatThrownBy
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.ArrayList;
 import jakarta.enterprise.inject.se.SeContainer;
 import jakarta.enterprise.inject.se.SeContainerInitializer;
+import jakarta.persistence.EntityManager;
+
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import org.os890.deltabook.cdi.ChangeReporting;
+import org.os890.deltabook.core.EntityFilter;
+import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.core.store.JsonFileSnapshotStore;
 import org.os890.deltabook.excel.ReportKind;
-import org.os890.deltabook.tests.flow.ImportFailedException;
-import org.os890.deltabook.tests.flow.ReportCollector;
 import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.BookImport;
+import org.os890.deltabook.tests.flow.ImportFailedException;
+import org.os890.deltabook.tests.flow.ReportCollector;
+import org.os890.deltabook.tests.infra.Database;
+import org.os890.deltabook.tests.model.Book;
 import org.os890.deltabook.tests.store.JdbcSnapshotStore;
 import org.os890.deltabook.tests.store.RecordingSnapshotStore;
 import org.os890.deltabook.tests.store.TestConfig;
@@ -95,6 +105,30 @@ public abstract class SnapshotStoreScenarios {
 
         assertThat(collector.reports().get(1)).isCommitted().diff().hasText(CHANGES);
         assertThat(collector.reports().get(2)).isRolledBack().hasKinds(ReportKind.ERRORS);
+        assertThat(directory).isEmptyDirectory();
+    }
+
+    @Test
+    void aStreamedFullReportWithTheFileStore(@TempDir Path out) throws Exception {
+        TestConfig.set(StoreSettings.STORE, "file");
+        TestConfig.set(JsonFileSnapshotStore.DIRECTORY, directory);
+        TestConfig.set(JsonFileSnapshotStore.CHUNK_ROWS, 2);
+        bookImport.run(INITIAL, collector::count);
+
+        List<Path> files;
+        try (EntityManager entityManager = container.select(Database.class).get().factory().createEntityManager()) {
+            files = container.select(ChangeReporting.class).get()
+                    .writeFullReport(entityManager, "inventory", out, SnapshotFilter.ALL, EntityFilter.of(Book.class));
+        }
+
+        assertThat(files).extracting(file -> file.getFileName().toString()).containsExactly("inventory-added.xlsx");
+        try (Workbook workbook = new XSSFWorkbook(files.getFirst().toFile())) {
+            List<String> sheets = new ArrayList<>();
+            workbook.forEach(sheet -> sheets.add(sheet.getSheetName()));
+            assertThat(sheets).containsExactly("contents", "Book");
+            // two header rows (the BookColumnTags bean), three books
+            assertThat(workbook.getSheet("Book").getLastRowNum()).isEqualTo(4);
+        }
         assertThat(directory).isEmptyDirectory();
     }
 

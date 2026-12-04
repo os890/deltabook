@@ -51,6 +51,15 @@ public class ChangeReportAssert extends AbstractAssert<ChangeReportAssert, Chang
         return this;
     }
 
+    /** A full report: every entry of the database as added. */
+    public ChangeReportAssert isFull() {
+        isNotNull();
+        if (!actual.isFull()) {
+            failWithMessage("Expected <%s> to be a full report but it is the report of a capture", actual.name());
+        }
+        return this;
+    }
+
     /** The transaction was rolled back. */
     public ChangeReportAssert isRolledBack() {
         isNotNull();

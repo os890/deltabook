@@ -46,13 +46,14 @@ import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.excel.ReportKind;
 import org.os890.deltabook.tests.broken.BrokenPersistence;
 import org.os890.deltabook.tests.broken.Shouting;
-import org.os890.deltabook.tests.flow.ImportFailedException;
-import org.os890.deltabook.tests.flow.ReportCollector;
 import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.BookImport;
+import org.os890.deltabook.tests.flow.ImportFailedException;
+import org.os890.deltabook.tests.flow.ReportCollector;
 import org.os890.deltabook.tests.infra.Database;
 import org.os890.deltabook.tests.model.Book;
 import org.os890.deltabook.tests.model.Genre;
@@ -224,6 +225,36 @@ public abstract class ChangeReportingScenarios {
                 .extracting(file -> file.getFileName().toString())
                 .containsExactly("books-added.xlsx", "books-updated.xlsx", "books-removed.xlsx");
         assertThat(second.writeTo(directory, "genres", genres)).isEmpty();
+    }
+
+    @Test
+    void aFullReportListsEverythingAsAdded(@TempDir Path directory) {
+        bookImport.run(INITIAL, collector::count);
+        collector.clear();
+
+        ChangeReport full = bookImport.fullReport("inventory");
+
+        assertThat(full)
+                .isFull()
+                .isCommitted()
+                .hasNoErrors()
+                .hasKinds(ReportKind.ADDED)
+                .diff()
+                .hasCounts("Genre", 2, 0, 0)
+                .hasCounts("Book", 3, 0, 0);
+        assertThat(full.writeTo(directory))
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("inventory-added.xlsx");
+        // returned, not fired: observers of changes do not get it
+        assertThat(collector.reports()).isEmpty();
+
+        assertThat(bookImport.fullReportWithNewGenre("Z")).isFull().diff().hasCounts("Genre", 3, 0, 0);
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            ChangeReport books = bean(ChangeReporting.class)
+                    .fullReport(entityManager, "books", SnapshotFilter.tables(EntityFilter.of(Book.class)));
+            assertThat(books).diff().hasCounts("Book", 3, 0, 0);
+            assertThat(books.diff().orElseThrow().entities()).hasSize(1);
+        }
     }
 
     @Test
