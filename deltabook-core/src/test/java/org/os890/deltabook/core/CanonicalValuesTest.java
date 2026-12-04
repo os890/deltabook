@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.core.model.Status;
 
+/** Outside of the snapshots (error keys and details): null is empty, else the default converter's text. */
 class CanonicalValuesTest {
 
     @Test

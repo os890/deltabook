@@ -50,7 +50,14 @@ class SnapshotModelTest {
         assertThat(model.tables())
                 .extracting(SnapshotModel.Table::name)
                 .containsExactly(
-                        "Genre", "Book", "Assignment", "Exchange rates", "Holiday", "Product", "Bundle");
+                        "Genre",
+                        "Book",
+                        "Assignment",
+                        "Exchange rates",
+                        "Holiday",
+                        "Product",
+                        "Bundle",
+                        "Offer");
         assertThat(model.table(Note.class)).isEmpty();
     }
 
@@ -86,6 +93,36 @@ class SnapshotModelTest {
     void subclassesWithoutAnnotationShareTheRootsColumns() {
         assertThat(columns("Product")).isEqualTo("[id*, label]");
         assertThat(columns("Bundle")).isEqualTo("[id*, label, size]");
+    }
+
+    @Test
+    void anAttributeWithAConverterIsOneColumn() {
+        assertThat(columns("Offer")).isEqualTo("[id*, title, price, genre, validity]");
+    }
+
+    @Test
+    void misusedConvertersFailWithEveryProblem() {
+        EntityManagerFactory broken = Jpa.create("broken");
+        try {
+            assertThatThrownBy(() -> SnapshotModel.of(broken.getMetamodel()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Broken.text: the converter org.os890.deltabook.core.model.Money accepts "
+                            + "java.math.BigDecimal, not java.lang.String")
+                    .hasMessageContaining("Broken.label: only the converter of @Reported applies to an attribute")
+                    .hasMessageContaining("Broken.other: the converter org.os890.deltabook.core.broken.NoConstructor "
+                            + "has no constructor without arguments")
+                    .hasMessageNotContaining("Broken.fine");
+        } finally {
+            broken.close();
+        }
+    }
+
+    @Test
+    void theAcceptedTypeIsResolvedThroughGenericSuperclasses() {
+        assertThat(SnapshotModel.acceptedType(org.os890.deltabook.core.model.Period.class))
+                .isEqualTo(org.os890.deltabook.core.model.Validity.class);
+        assertThat(SnapshotModel.acceptedType(org.os890.deltabook.api.DefaultReportConverter.class))
+                .isEqualTo(Object.class);
     }
 
     @Test

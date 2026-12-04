@@ -42,6 +42,8 @@ public class Product {
 
     String name;
 
+    /** Always two decimals and the currency in the reports. */
+    @Reported(converter = Euro.class)
     BigDecimal price;
 
     @ManyToOne

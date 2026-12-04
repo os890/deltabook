@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 /**
- * The annotations an application puts on its JPA entities; no dependencies, so a domain module can use them without
- * the rest of deltabook.
+ * The annotations an application puts on its JPA entities and the converter interface; no dependencies, so a domain
+ * module can use them without the rest of deltabook.
  *
  * <ul>
- *   <li>{@link org.os890.deltabook.api.Reported} (class): the entity is part of every snapshot.
+ *   <li>{@link org.os890.deltabook.api.Reported} (class): the entity is part of every snapshot; (attribute): its converter.
  *   <li>{@link org.os890.deltabook.api.ReportKey} (attribute): the entity's key in the reports instead of its {@code @Id}.
  *   <li>{@link org.os890.deltabook.api.NotReported} (attribute): the attribute is no column of the reports.
+ *   <li>{@link org.os890.deltabook.api.ReportConverter} (with {@code @Reported(converter = …)} on an attribute or the
+ *       entity): the text of a value; {@link org.os890.deltabook.api.DefaultReportConverter} is the default.
  * </ul>
  */
 package org.os890.deltabook.api;

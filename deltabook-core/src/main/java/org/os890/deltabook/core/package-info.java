@@ -24,7 +24,7 @@
  *   <li>{@link org.os890.deltabook.core.ReportError}: an error the business code reports.
  * </ul>
  *
- * <p>Every value of a snapshot is its canonical text ({@link org.os890.deltabook.core.CanonicalValues}), so a snapshot
- * holds no entity after it was taken.
+ * <p>Every value of a snapshot is its text by the attribute's {@link org.os890.deltabook.api.ReportConverter} (by
+ * default {@link org.os890.deltabook.api.DefaultReportConverter}), so a snapshot holds no entity after it was taken.
  */
 package org.os890.deltabook.core;

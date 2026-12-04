@@ -30,6 +30,18 @@
         <class>org.os890.deltabook.core.model.Service</class>
         <class>org.os890.deltabook.core.model.Bundle</class>
         <class>org.os890.deltabook.core.model.Note</class>
+        <class>org.os890.deltabook.core.model.Offer</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+        </properties>
+    </persistence-unit>
+
+    <persistence-unit name="broken" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.core.broken.Broken</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>

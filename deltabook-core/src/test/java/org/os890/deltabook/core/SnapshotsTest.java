@@ -33,6 +33,7 @@ import org.os890.deltabook.core.model.Assignment;
 import org.os890.deltabook.core.model.Bundle;
 import org.os890.deltabook.core.model.Holiday;
 import org.os890.deltabook.core.model.Note;
+import org.os890.deltabook.core.model.Offer;
 import org.os890.deltabook.core.model.Product;
 import org.os890.deltabook.core.model.Rate;
 import org.os890.deltabook.core.model.Service;
@@ -68,6 +69,9 @@ class SnapshotsTest {
             entityManager.persist(new Service(2L, "service", "9-17"));
             entityManager.persist(new Bundle(3L, "bundle", 4));
             entityManager.persist(new Note("not reported"));
+            entityManager.persist(new Offer(
+                    1L, "  cheap ", new BigDecimal("9.5"), a, new Validity(LocalDate.of(2026, 1, 1), null)));
+            entityManager.persist(new Offer(2L, null, null, null, null));
         });
     }
 
@@ -84,14 +88,16 @@ class SnapshotsTest {
                 .containsExactly(
                         "Genre|A|A|Genre A",
                         "Genre|B|B|Genre B",
-                        "Book|9|9|nine|9|||B|DRAFT",
-                        "Book|10|10|ten|10.5|2026-01-01||A|DRAFT",
+                        "Book|9|9|nine|9|-|-|B|DRAFT",
+                        "Book|10|10|ten|10.5|2026-01-01|open|A|DRAFT",
                         "Assignment|10|B|10|B|3",
                         "Exchange rates|EUR|2026-01-02|EUR|2026-01-02|1.08",
                         "Holiday|2026-12-25|2026-12-25|Christmas",
                         "Product|1|1|plain",
                         "Product|2|2|service",
-                        "Bundle|3|3|bundle|4");
+                        "Bundle|3|3|bundle|4",
+                        "Offer|1|1|CHEAP|9.50 EUR|A (Genre A)|2026-01-01..open",
+                        "Offer|2|2|n/a|no price|-|none");
     }
 
     @Test
@@ -111,9 +117,9 @@ class SnapshotsTest {
         });
         assertThat(lines)
                 .containsExactly(
-                        "Book|9|9|nine|99|||B|DRAFT",
-                        "Book|10|10|ten|10.5|2026-01-01||A|DRAFT",
-                        "Book|11|11|eleven|1||||DRAFT");
+                        "Book|9|9|nine|99|-|-|B|DRAFT",
+                        "Book|10|10|ten|10.5|2026-01-01|open|A|DRAFT",
+                        "Book|11|11|eleven|1|-|-|-|DRAFT");
     }
 
     @Test
@@ -128,7 +134,7 @@ class SnapshotsTest {
                 .containsExactly(
                         "Genre|A|A|Genre A",
                         "Genre|B|B|Genre B",
-                        "Book|10|10|ten|10.5|2026-01-01||A|DRAFT");
+                        "Book|10|10|ten|10.5|2026-01-01|open|A|DRAFT");
     }
 
     @Test
@@ -146,7 +152,7 @@ class SnapshotsTest {
                 entityManager, model, SnapshotFilter.of(Book.class, book -> book.getGenre() != null), 7));
 
         assertThat(snapshot.lines().filter(line -> line.startsWith("Book|"))).hasSize(52);
-        assertThat(snapshot.lines()).contains("Book|149|149|t149|149|||A|DRAFT");
+        assertThat(snapshot.lines()).contains("Book|149|149|t149|149|-|-|A|DRAFT");
     }
 
     @Test

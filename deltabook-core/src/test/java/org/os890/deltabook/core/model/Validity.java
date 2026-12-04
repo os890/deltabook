@@ -19,12 +19,16 @@ import java.time.LocalDate;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 
+import org.os890.deltabook.api.Reported;
+
 @Embeddable
 public class Validity {
 
     @Column(name = "valid_from")
     LocalDate from;
 
+    /** An open end is {@code open}; a missing validity is {@code -} in both columns. */
+    @Reported(nullText = "open")
     @Column(name = "valid_to")
     LocalDate to;
 
