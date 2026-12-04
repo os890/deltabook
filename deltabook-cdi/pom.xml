@@ -58,5 +58,11 @@
             <artifactId>jakarta.transaction-api</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!-- the configuration (deltabook.snapshot.storage, deltabook.validate, …): optional, else system properties -->
+        <dependency>
+            <groupId>org.eclipse.microprofile.config</groupId>
+            <artifactId>microprofile-config-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 </project>

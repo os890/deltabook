@@ -29,7 +29,7 @@ import java.util.TreeMap;
  * @param columns the columns, the key columns first
  * @param rows canonical values per key (one value per column)
  */
-public record SnapshotTable(String entity, List<Column> columns, SortedMap<Key, List<String>> rows) {
+public record SnapshotTable(String entity, List<Column> columns, SortedMap<Key, List<String>> rows) implements TableSource {
 
     public SnapshotTable {
         Objects.requireNonNull(entity, "entity");
@@ -43,5 +43,30 @@ public record SnapshotTable(String entity, List<Column> columns, SortedMap<Key, 
             copy.put(row.getKey(), List.copyOf(row.getValue()));
         }
         rows = Collections.unmodifiableSortedMap(copy);
+    }
+
+    @Override
+    public int size() {
+        return rows.size();
+    }
+
+    @Override
+    public RowCursor cursor() {
+        java.util.Iterator<Map.Entry<Key, List<String>>> entries = rows.entrySet().iterator();
+        return new RowCursor() {
+            @Override
+            public boolean hasNext() {
+                return entries.hasNext();
+            }
+
+            @Override
+            public Row next() {
+                Map.Entry<Key, List<String>> entry = entries.next();
+                return new Row(entry.getKey(), entry.getValue());
+            }
+
+            @Override
+            public void close() {}
+        };
     }
 }

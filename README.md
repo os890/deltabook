@@ -194,6 +194,49 @@ API.
 Values are the converters' texts (`-` for `null` unless [configured](#null-text)). Keys sort
 numerically where possible (`9` before `10`).
 
+## Snapshot storage
+
+By default, snapshots are kept in memory. For large tables they can be kept somewhere else: the storage is an SPI,
+and the configuration entry `deltabook.snapshot.storage` chooses the store per capture. The entry is read through
+MicroProfile Config; without an implementation of it, from system properties.
+
+| Store | `deltabook.snapshot.storage` | Settings |
+|---|---|---|
+| in memory (default) | `memory` | - |
+| JSON files | `file` | `deltabook.snapshot.directory` (default `java.io.tmpdir`), `deltabook.snapshot.chunk-rows` (default 10000) |
+| your own | its `name()` | whatever it reads from its `StoreSettings` |
+
+**The file store** keeps memory low:
+- each table is sorted in chunks of at most `chunk-rows` entries (the only entries in memory);
+- the chunks are written as JSON with the Jakarta JSON Processing streaming API, then merged into one sorted JSON file
+  per table (`{"entity": …, "columns": […], "rows": [[…], …]}`);
+- the diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
+  of two whole snapshots in memory;
+- the files are deleted right after the diff, after a rollback, and after a failure;
+- it needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
+
+**A custom store**, e.g. in a database, implements `org.os890.deltabook.core.spi.SnapshotStore`:
+
+```java
+public class JdbcSnapshotStore implements SnapshotStore {
+    public String name() { return "jdbc"; }                    // deltabook.snapshot.storage=jdbc
+    public SnapshotWriter begin(StoreSettings settings) { … }  // settings.value("deltabook.snapshot.jdbc.url")
+}
+```
+
+- **Contract:** a `SnapshotWriter` gets the tables one after the other. Each table's `TableWriter` gets its rows in any
+  order, and `finish()` returns a `TableSource` that reads them back in key order (`Key.compareTo`). Closing the
+  finished `SnapshotSource` releases the stored data; `abort()` releases it after a failure.
+- **Duplicate keys** may be reported while writing (`TableWriter.duplicateKey`). The diff also checks for duplicates
+  and for keys out of order.
+- **Registration:** through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.core.spi.SnapshotStore`), or as
+  a CDI bean of type `SnapshotStore`, which can get resources injected and wins over a ServiceLoader store of the same
+  name.
+- **Example:** the tests have `JdbcSnapshotStore`. It keeps the rows in a database table and only the sorted keys in
+  memory.
+
+Without CDI: `Snapshots.take(em, model, filter, store, settings)` and `SnapshotStores.chosen(settings, List.of())`.
+
 ## Startup check
 
 `deltabook-cdi` registers a portable extension. At `AfterDeploymentValidation` it builds the snapshot model of every
@@ -205,7 +248,7 @@ context for a request-scoped one.
   every container puts it into its exception.
 - **Unavailable beans don't:** a bean that can't be created at startup is skipped with a warning.
 - **Reuse:** the models are kept for the captures.
-- **Opt-out:** start the JVM with `-Ddeltabook.validate=false`.
+- **Opt-out:** set the configuration entry `deltabook.validate=false` (MicroProfile Config, or a system property).
 
 ## Testing business flows
 
@@ -261,8 +304,9 @@ given as their text, with key parts joined by `|`.
   - **Explicit:** otherwise pass it with `capture(entityManager, name, filter)`.
 - A capture needs an active transaction. Close it inside the transaction; changes made after `close()` are not part
   of the diff. If the transaction is already marked for rollback, `close()` takes no snapshot.
-- The snapshot reads every row of every reported entity that the filter doesn't exclude, and keeps them as text in
-  memory, twice. Use query restrictions for large tables.
+- The snapshot reads every row of every reported entity that the filter doesn't exclude. With the default memory
+  store it keeps them as text in memory, twice. For large tables, use query restrictions and/or the
+  [file store](#snapshot-storage). The diff itself always stays in memory.
 - Bulk `UPDATE`/`DELETE` statements are visible, because the snapshot reads the database state.
 - The reports are produced after the commit, so a failure while writing them can't roll the data back.
 - With `-Xlint:try`, javac warns about a try-with-resources capture that the block never references. Use
@@ -280,11 +324,11 @@ given as their text, with key parts joined by `|`.
 | Module | Contents | Dependencies |
 |---|---|---|
 | `deltabook-api` | `@Reported`, `@ReportKey`, `@NotReported`, `ReportConverter`, `DefaultReportConverter` | none |
-| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `ReportError` | JPA API (provided) |
+| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `ReportError`; the storage SPI (`spi`) and the memory and file stores (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
-| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel; CDI, JPA, JTA APIs (provided) |
+| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
-| `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows. Hibernate is the provider, the Geronimo transaction manager the JTA environment | not published |
+| `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
 

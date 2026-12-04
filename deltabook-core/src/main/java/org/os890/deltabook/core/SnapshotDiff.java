@@ -19,8 +19,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.SortedMap;
-import java.util.TreeMap;
+
+import org.os890.deltabook.core.spi.TableWriter;
 
 /**
  * The difference of two snapshots per entity: added (only after), removed (only before), updated (both, different
@@ -38,57 +38,100 @@ public record SnapshotDiff(List<EntityDiff> entities) {
     }
 
     /**
-     * Compares two snapshots; an entity missing in one snapshot counts as empty there.
+     * Compares two snapshots (in memory or stored); an entity missing in one snapshot counts as empty there. The tables
+     * are merged in key order, so a stored snapshot is read as a stream, never as a whole.
      *
      * @throws IllegalArgumentException when an entity has different columns in the two snapshots
      */
-    public static SnapshotDiff of(Snapshot before, Snapshot after) {
-        Map<String, SnapshotTable> beforeTables = new LinkedHashMap<>();
+    public static SnapshotDiff of(SnapshotSource before, SnapshotSource after) {
+        Map<String, TableSource> beforeTables = new LinkedHashMap<>();
         before.tables().forEach(table -> beforeTables.put(table.entity(), table));
         List<EntityDiff> diffs = new ArrayList<>();
-        for (SnapshotTable afterTable : after.tables()) {
-            SnapshotTable beforeTable = beforeTables.remove(afterTable.entity());
+        for (TableSource afterTable : after.tables()) {
+            TableSource beforeTable = beforeTables.remove(afterTable.entity());
             if (beforeTable != null && !beforeTable.columns().equals(afterTable.columns())) {
                 throw new IllegalArgumentException(afterTable.entity() + ": the columns differ between the snapshots");
             }
-            diffs.add(diff(
-                    afterTable.entity(),
-                    afterTable.columns(),
-                    beforeTable == null ? new TreeMap<>() : beforeTable.rows(),
-                    afterTable.rows()));
+            diffs.add(diff(afterTable.entity(), afterTable.columns(), beforeTable, afterTable));
         }
-        beforeTables
-                .values()
-                .forEach(table -> diffs.add(diff(table.entity(), table.columns(), table.rows(), new TreeMap<>())));
+        beforeTables.values().forEach(table -> diffs.add(diff(table.entity(), table.columns(), table, null)));
         return new SnapshotDiff(diffs);
     }
 
-    private static EntityDiff diff(
-            String entity, List<Column> columns, SortedMap<Key, List<String>> before, SortedMap<Key, List<String>> after) {
+    /** Merges the two tables (either may be missing) in key order. */
+    private static EntityDiff diff(String entity, List<Column> columns, TableSource before, TableSource after) {
         List<Row> added = new ArrayList<>();
         List<Row> removed = new ArrayList<>();
         List<UpdatedRow> updated = new ArrayList<>();
-        after.forEach((key, values) -> {
-            List<String> old = before.get(key);
-            if (old == null) {
-                added.add(new Row(key, values));
-            } else if (!old.equals(values)) {
-                List<Integer> changed = new ArrayList<>();
-                for (int i = 0; i < values.size(); i++) {
-                    if (!values.get(i).equals(old.get(i))) {
-                        changed.add(i);
+        try (RowCursor old = checked(entity, before == null ? EMPTY.cursor() : before.cursor());
+                RowCursor current = checked(entity, after == null ? EMPTY.cursor() : after.cursor())) {
+            Row oldRow = next(old);
+            Row newRow = next(current);
+            while (oldRow != null || newRow != null) {
+                int order = oldRow == null ? 1 : newRow == null ? -1 : oldRow.key().compareTo(newRow.key());
+                if (order < 0) {
+                    removed.add(oldRow);
+                    oldRow = next(old);
+                } else if (order > 0) {
+                    added.add(newRow);
+                    newRow = next(current);
+                } else {
+                    if (!oldRow.values().equals(newRow.values())) {
+                        List<Integer> changed = new ArrayList<>();
+                        for (int i = 0; i < newRow.values().size(); i++) {
+                            if (!newRow.values().get(i).equals(oldRow.values().get(i))) {
+                                changed.add(i);
+                            }
+                        }
+                        updated.add(new UpdatedRow(newRow.key(), oldRow.values(), newRow.values(), changed));
                     }
+                    oldRow = next(old);
+                    newRow = next(current);
                 }
-                updated.add(new UpdatedRow(key, old, values, changed));
             }
-        });
-        before.forEach((key, values) -> {
-            if (!after.containsKey(key)) {
-                removed.add(new Row(key, values));
-            }
-        });
+        }
         return new EntityDiff(entity, columns, added, removed, updated);
     }
+
+    private static Row next(RowCursor cursor) {
+        return cursor.hasNext() ? cursor.next() : null;
+    }
+
+    /** The cursor, failing on two entries with the same key or keys out of order (a store's contract). */
+    private static RowCursor checked(String entity, RowCursor cursor) {
+        return new RowCursor() {
+            private Key last;
+
+            @Override
+            public boolean hasNext() {
+                return cursor.hasNext();
+            }
+
+            @Override
+            public Row next() {
+                Row row = cursor.next();
+                if (last != null) {
+                    int order = last.compareTo(row.key());
+                    if (order == 0) {
+                        throw TableWriter.duplicateKey(entity, row.key());
+                    }
+                    if (order > 0) {
+                        throw new IllegalStateException(entity + ": the snapshot store returned " + row.key()
+                                + " after " + last + ", not in key order");
+                    }
+                }
+                last = row.key();
+                return row;
+            }
+
+            @Override
+            public void close() {
+                cursor.close();
+            }
+        };
+    }
+
+    private static final SnapshotTable EMPTY = new SnapshotTable("", List.of(), new java.util.TreeMap<>());
 
     /** True when nothing changed. */
     public boolean isEmpty() {

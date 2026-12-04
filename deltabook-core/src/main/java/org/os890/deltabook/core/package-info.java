@@ -22,6 +22,8 @@
  *       caller's transaction (JPA projection queries), optionally filtered by a {@link org.os890.deltabook.core.SnapshotFilter}.
  *   <li>{@link org.os890.deltabook.core.SnapshotDiff}: added, updated and removed entries per entity.
  *   <li>{@link org.os890.deltabook.core.ReportError}: an error the business code reports.
+ *   <li>{@link org.os890.deltabook.core.spi.SnapshotStore}: where a snapshot is kept (the storage SPI; in memory or in
+ *       JSON files built in), read as a {@link org.os890.deltabook.core.SnapshotSource}.
  * </ul>
  *
  * <p>Every value of a snapshot is its text by the attribute's {@link org.os890.deltabook.api.ReportConverter} (by

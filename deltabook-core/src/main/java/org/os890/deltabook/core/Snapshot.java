@@ -19,20 +19,15 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * The entries of the reported entities at one moment, in table order and key order. Holds only canonical text, no
+ * The entries of the reported entities at one moment, in memory, in table order and key order. Holds only text, no
  * entity.
  *
  * @param tables one table per reported entity (that the filter did not skip), in the model's order
  */
-public record Snapshot(List<SnapshotTable> tables) {
+public record Snapshot(List<SnapshotTable> tables) implements SnapshotSource {
 
     public Snapshot {
         tables = List.copyOf(tables);
-    }
-
-    /** The number of entries of all tables. */
-    public int size() {
-        return tables.stream().mapToInt(table -> table.rows().size()).sum();
     }
 
     /**

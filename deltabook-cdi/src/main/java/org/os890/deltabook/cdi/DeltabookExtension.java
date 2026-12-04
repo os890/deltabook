@@ -39,17 +39,18 @@ import org.os890.deltabook.core.SnapshotModel;
  * captures.
  *
  * <p>A bean that cannot be obtained at startup is skipped with a warning (its model is checked at its first capture).
- * The system property {@value #VALIDATE}{@code =false} turns the check off.
+ * The configuration entry {@value #VALIDATE}{@code =false} (MicroProfile Config, else a system property) turns the
+ * check off.
  */
 public class DeltabookExtension implements Extension {
 
-    /** The system property that turns the check at startup off ({@code false}). */
+    /** The configuration entry that turns the check at startup off ({@code false}). */
     public static final String VALIDATE = "deltabook.validate";
 
     private static final System.Logger LOG = System.getLogger(DeltabookExtension.class.getName());
 
     void validate(@Observes AfterDeploymentValidation event, BeanManager beanManager) {
-        if ("false".equalsIgnoreCase(System.getProperty(VALIDATE))) {
+        if (DeltabookConfig.value(VALIDATE).map(String::trim).filter("false"::equalsIgnoreCase).isPresent()) {
             return;
         }
         Set<Bean<?>> factories = beanManager.getBeans(EntityManagerFactory.class, Any.Literal.INSTANCE);

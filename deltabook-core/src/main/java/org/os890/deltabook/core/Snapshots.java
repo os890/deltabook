@@ -21,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
 import java.util.stream.Stream;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
@@ -34,6 +33,12 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Selection;
+
+import org.os890.deltabook.core.spi.SnapshotStore;
+import org.os890.deltabook.core.spi.SnapshotWriter;
+import org.os890.deltabook.core.spi.StoreSettings;
+import org.os890.deltabook.core.spi.TableWriter;
+import org.os890.deltabook.core.store.MemorySnapshotStore;
 
 /**
  * Takes snapshots inside the caller's transaction, with the JPA API only (any provider).
@@ -65,7 +70,26 @@ public final class Snapshots {
      *     of a table mix Criteria and JPQL, or a query parameter has two different values
      */
     public static Snapshot take(EntityManager entityManager, SnapshotModel model, SnapshotFilter filter) {
+        return (Snapshot) take(entityManager, model, filter, new MemorySnapshotStore(), StoreSettings.NONE);
+    }
+
+    /**
+     * A snapshot of the reported entities, restricted by the filter, kept in the store (close it to release what the
+     * store holds; after a failure the writer is aborted).
+     *
+     * @throws IllegalStateException when two entries of an entity have the same key (as far as the store detects it)
+     * @throws IllegalArgumentException when a query restriction applies to no table of the snapshot, the restrictions
+     *     of a table mix Criteria and JPQL, or a query parameter has two different values
+     */
+    public static SnapshotSource take(
+            EntityManager entityManager,
+            SnapshotModel model,
+            SnapshotFilter filter,
+            SnapshotStore store,
+            StoreSettings settings) {
         Objects.requireNonNull(filter, "filter");
+        Objects.requireNonNull(store, "store");
+        Objects.requireNonNull(settings, "settings");
         entityManager.flush();
         List<SnapshotModel.Table<?>> included = model.tables().stream()
                 .filter(table -> filter.includesType(table.type()))
@@ -76,16 +100,21 @@ public final class Snapshots {
                         + " applies to no table of the snapshot: restrict a reported entity or its super class");
             }
         }
-        List<SnapshotTable> tables = new ArrayList<>();
-        for (SnapshotModel.Table<?> table : included) {
-            tables.add(read(entityManager, table, filter));
+        SnapshotWriter writer = store.begin(settings);
+        try {
+            for (SnapshotModel.Table<?> table : included) {
+                read(entityManager, table, filter, writer.table(table.name(), table.snapshotColumns()));
+            }
+            return writer.finish();
+        } catch (RuntimeException | Error e) {
+            writer.abort();
+            throw e;
         }
-        return new Snapshot(tables);
     }
 
-    private static <E> SnapshotTable read(EntityManager entityManager, SnapshotModel.Table<E> table, SnapshotFilter filter) {
+    private static <E> void read(
+            EntityManager entityManager, SnapshotModel.Table<E> table, SnapshotFilter filter, TableWriter writer) {
         Plan plan = new Plan(table, filter.testsEntities(table.type()));
-        TreeMap<Key, List<String>> rows = new TreeMap<>();
         try (Stream<Tuple> tuples = query(entityManager, table, filter, plan).getResultStream()) {
             Iterator<Tuple> iterator = tuples.iterator();
             while (iterator.hasNext()) {
@@ -105,13 +134,10 @@ public final class Snapshots {
                     }
                     values.add(table.columns().get(column).text().apply(own));
                 }
-                Key key = table.keyOf(values);
-                if (rows.put(key, values) != null) {
-                    throw new IllegalStateException(table.name() + ": two entries with the key " + key);
-                }
+                writer.add(new Row(table.keyOf(values), values));
             }
         }
-        return new SnapshotTable(table.name(), table.snapshotColumns(), rows);
+        writer.finish();
     }
 
     /** The distinct selections of a table's query and where each column finds its values. */

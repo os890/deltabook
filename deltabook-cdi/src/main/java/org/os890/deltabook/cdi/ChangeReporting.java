@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.WeakHashMap;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Event;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -32,6 +33,9 @@ import jakarta.transaction.TransactionSynchronizationRegistry;
 
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.SnapshotModel;
+import org.os890.deltabook.core.spi.SnapshotStore;
+import org.os890.deltabook.core.spi.SnapshotStores;
+import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.excel.ColumnTags;
 
 /**
@@ -42,6 +46,11 @@ import org.os890.deltabook.excel.ColumnTags;
  * {@code EntityManager} bean: it has to be the business flow's own (a container-managed, transaction-scoped one, or a
  * request-scoped one produced by the application), so the snapshots see the flow's changes. A {@link ColumnTags} bean,
  * if there is one, gives the diff reports a second header row.
+ *
+ * <p>The snapshots are kept by the {@linkplain org.os890.deltabook.core.spi.SnapshotStore store} the configuration
+ * entry {@value org.os890.deltabook.core.spi.StoreSettings#STORE} names (MicroProfile Config, else system properties;
+ * {@code memory} by default, {@code file} for JSON files, or a custom store): a CDI bean of type {@code SnapshotStore}
+ * or one of the {@code ServiceLoader}. Read per capture.
  *
  * <p>The {@link ChangeReport} follows the completion of the transaction:
  *
@@ -66,6 +75,8 @@ public class ChangeReporting {
 
     private Instance<TransactionSynchronizationRegistry> registries;
 
+    private Instance<SnapshotStore> stores;
+
     private final PendingCompletions pending = new PendingCompletions();
 
     private final Map<EntityManagerFactory, SnapshotModel> models = Collections.synchronizedMap(new WeakHashMap<>());
@@ -78,11 +89,13 @@ public class ChangeReporting {
             Instance<EntityManager> entityManagers,
             Event<ChangeReport> reports,
             Instance<ColumnTags> columnTags,
-            Instance<TransactionSynchronizationRegistry> registries) {
+            Instance<TransactionSynchronizationRegistry> registries,
+            @Any Instance<SnapshotStore> stores) {
         this.entityManagers = entityManagers;
         this.reports = reports;
         this.columnTags = columnTags;
         this.registries = registries;
+        this.stores = stores;
     }
 
     /** Starts a capture of every reported entity with the {@code @Default EntityManager}. */
@@ -117,7 +130,10 @@ public class ChangeReporting {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(filter, "filter");
         TransactionBinding transaction = transactionOf(entityManager, name);
-        ChangeCapture capture = new ChangeCapture(name, entityManager, model(entityManager), filter, transaction);
+        StoreSettings settings = DeltabookConfig.settings();
+        SnapshotStore store = SnapshotStores.chosen(settings, stores);
+        ChangeCapture capture =
+                new ChangeCapture(name, entityManager, model(entityManager), filter, transaction, store, settings);
         transaction.register(new CaptureCompletion(capture, reports, this::columnTags));
         return capture;
     }

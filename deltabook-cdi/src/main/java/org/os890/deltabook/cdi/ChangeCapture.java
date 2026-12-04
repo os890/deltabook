@@ -22,11 +22,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import jakarta.persistence.EntityManager;
 
 import org.os890.deltabook.core.ReportError;
-import org.os890.deltabook.core.Snapshot;
+import org.os890.deltabook.core.SnapshotSource;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.SnapshotModel;
 import org.os890.deltabook.core.Snapshots;
+import org.os890.deltabook.core.spi.SnapshotStore;
+import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.excel.ColumnTags;
 
 /**
@@ -56,11 +58,15 @@ public final class ChangeCapture implements AutoCloseable {
 
     private final TransactionBinding transaction;
 
+    private final SnapshotStore store;
+
+    private final StoreSettings settings;
+
     private final List<ReportError> errors = new CopyOnWriteArrayList<>();
 
     private volatile State state = State.OPEN;
 
-    private Snapshot before;
+    private SnapshotSource before;
 
     private SnapshotDiff diff;
 
@@ -69,13 +75,17 @@ public final class ChangeCapture implements AutoCloseable {
             EntityManager entityManager,
             SnapshotModel model,
             SnapshotFilter filter,
-            TransactionBinding transaction) {
+            TransactionBinding transaction,
+            SnapshotStore store,
+            StoreSettings settings) {
         this.name = name;
         this.entityManager = entityManager;
         this.model = model;
         this.filter = filter;
         this.transaction = transaction;
-        this.before = Snapshots.take(entityManager, model, filter);
+        this.store = store;
+        this.settings = settings;
+        this.before = Snapshots.take(entityManager, model, filter, store, settings);
     }
 
     /** The name of the business flow. */
@@ -116,17 +126,23 @@ public final class ChangeCapture implements AutoCloseable {
         return Optional.ofNullable(diff);
     }
 
-    /** Takes the snapshot after (flushing the {@code EntityManager}) and computes the diff; only once. */
+    /**
+     * Takes the snapshot after (flushing the {@code EntityManager}) and computes the diff; only once. Both snapshots are
+     * released afterwards (a store's files or rows deleted): only the diff is kept.
+     */
     @Override
     public synchronized void close() {
         if (state != State.OPEN) {
             return;
         }
         state = State.CLOSED;
-        Snapshot first = before;
-        before = null;
-        if (transaction.usable()) {
-            diff = SnapshotDiff.of(first, Snapshots.take(entityManager, model, filter));
+        try (SnapshotSource first = before) {
+            before = null;
+            if (transaction.usable()) {
+                try (SnapshotSource after = Snapshots.take(entityManager, model, filter, store, settings)) {
+                    diff = SnapshotDiff.of(first, after);
+                }
+            }
         }
     }
 
@@ -134,7 +150,11 @@ public final class ChangeCapture implements AutoCloseable {
     synchronized ChangeReport complete(boolean committed, ColumnTags tags) {
         boolean closed = state == State.CLOSED;
         state = State.COMPLETED;
-        before = null;
+        if (before != null) {
+            // not closed: release the snapshot before
+            before.close();
+            before = null;
+        }
         return new ChangeReport(
                 name,
                 committed ? ChangeReport.Outcome.COMMITTED : ChangeReport.Outcome.ROLLED_BACK,
