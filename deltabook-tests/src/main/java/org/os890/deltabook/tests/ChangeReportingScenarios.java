@@ -42,6 +42,7 @@ import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.cdi.ChangeReporting;
 import org.os890.deltabook.cdi.DeltabookExtension;
 import org.os890.deltabook.core.EntityDiff;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
@@ -53,6 +54,7 @@ import org.os890.deltabook.tests.flow.ReportCollector;
 import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.BookImport;
 import org.os890.deltabook.tests.infra.Database;
+import org.os890.deltabook.tests.model.Book;
 import org.os890.deltabook.tests.model.Genre;
 
 /**
@@ -188,6 +190,40 @@ public abstract class ChangeReportingScenarios {
                 .isRolledBack()
                 .hasKinds(ReportKind.ERRORS)
                 .hasErrors("the price must not be negative");
+    }
+
+    @Test
+    void oneCaptureGivesSeveralReportsByEntity(@TempDir Path directory) throws IOException {
+        EntityFilter genres = EntityFilter.of(Genre.class);
+        EntityFilter books = EntityFilter.of(Book.class);
+
+        bookImport.run(INITIAL, collector::count);
+        ChangeReport first = single();
+        assertThat(first.kinds(genres)).containsExactly(ReportKind.ADDED);
+        assertThat(first).diff(genres).hasCounts("Genre", 2, 0, 0);
+        try (Workbook workbook = read(first.workbooks(genres).get(ReportKind.ADDED))) {
+            List<String> sheets = new ArrayList<>();
+            workbook.forEach(sheet -> sheets.add(sheet.getSheetName()));
+            assertThat(sheets).containsExactly("contents", "Genre");
+        }
+        collector.clear();
+
+        bookImport.run(
+                List.of(BookData.of(1, "one", "10.5", "A"), BookData.of(2, "two", "25", "A"), BookData.of(4, "four", "40", "B")),
+                collector::count);
+        ChangeReport second = single();
+
+        assertThat(second.kinds(genres)).isEmpty();
+        assertThat(second).diff(books).hasText("""
+                Book: 1 added, 1 updated, 1 removed
+                  + 4: id=4, name=four, price=40, genre=B
+                  ~ 2: price 20 -> 25
+                  - 3: id=3, name=three, price=30, genre=B
+                """);
+        assertThat(second.writeTo(directory, "books", books))
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("books-added.xlsx", "books-updated.xlsx", "books-removed.xlsx");
+        assertThat(second.writeTo(directory, "genres", genres)).isEmpty();
     }
 
     @Test

@@ -22,6 +22,7 @@ import java.util.Set;
 import org.assertj.core.api.AbstractAssert;
 
 import org.os890.deltabook.cdi.ChangeReport;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.excel.ReportKind;
 
@@ -99,6 +100,12 @@ public class ChangeReportAssert extends AbstractAssert<ChangeReportAssert, Chang
                     actual.name(), actual.outcome(), actual.isClosed() ? "closed" : "not closed");
         }
         return new SnapshotDiffAssert(actual.diff().orElseThrow());
+    }
+
+    /** The diff of the entities the filter includes (the report has to have a diff). */
+    public SnapshotDiffAssert diff(EntityFilter filter) {
+        diff();
+        return new SnapshotDiffAssert(actual.diff(filter).orElseThrow());
     }
 
     private static List<ReportKind> sorted(Set<ReportKind> kinds) {

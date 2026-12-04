@@ -44,10 +44,24 @@ public record SnapshotDiff(List<EntityDiff> entities) {
      * @throws IllegalArgumentException when an entity has different columns in the two snapshots
      */
     public static SnapshotDiff of(SnapshotSource before, SnapshotSource after) {
+        return of(before, after, EntityFilter.ALL);
+    }
+
+    /**
+     * Compares the tables of the entities the filter includes; the other tables are not read.
+     *
+     * @throws IllegalArgumentException when an entity has different columns in the two snapshots
+     */
+    public static SnapshotDiff of(SnapshotSource before, SnapshotSource after, EntityFilter filter) {
         Map<String, TableSource> beforeTables = new LinkedHashMap<>();
-        before.tables().forEach(table -> beforeTables.put(table.entity(), table));
+        before.tables().stream()
+                .filter(table -> filter.includes(table.entity()))
+                .forEach(table -> beforeTables.put(table.entity(), table));
         List<EntityDiff> diffs = new ArrayList<>();
         for (TableSource afterTable : after.tables()) {
+            if (!filter.includes(afterTable.entity())) {
+                continue;
+            }
             TableSource beforeTable = beforeTables.remove(afterTable.entity());
             if (beforeTable != null && !beforeTable.columns().equals(afterTable.columns())) {
                 throw new IllegalArgumentException(afterTable.entity() + ": the columns differ between the snapshots");
@@ -132,6 +146,11 @@ public record SnapshotDiff(List<EntityDiff> entities) {
     }
 
     private static final SnapshotTable EMPTY = new SnapshotTable("", List.of(), new java.util.TreeMap<>());
+
+    /** The diff of the entities the filter includes. */
+    public SnapshotDiff filter(EntityFilter filter) {
+        return new SnapshotDiff(entities.stream().filter(diff -> filter.includes(diff.entity())).toList());
+    }
 
     /** True when nothing changed. */
     public boolean isEmpty() {

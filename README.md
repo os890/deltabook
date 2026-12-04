@@ -124,6 +124,26 @@ entries), `workbooks()` (`Map<ReportKind, byte[]>`) and `write(kind, OutputStrea
 
 An optional `ColumnTags` bean adds a second header row to the diff reports, e.g. the column names of an import format.
 
+**Several reports from one capture** (optional): an `EntityFilter` narrows a diff to entities, referenced by their
+classes rather than by names.
+
+```java
+EntityFilter books = EntityFilter.of(Book.class, Genre.class);   // or EntityFilter.excluding(AuditEntry.class)
+
+report.diff(books);                          // Optional<SnapshotDiff> of these entities
+report.kinds(books);  report.workbooks(books);
+report.writeTo(dir, "books", books);         // books-added.xlsx, … (the errors report is never filtered)
+
+SnapshotDiff.of(before, after, books);       // core: the other tables aren't read at all
+diff.filter(books);                          // narrow an existing diff
+```
+
+- **Which table a class stands for:** the class itself if it has its own `@Reported`, otherwise its nearest reported
+  superclass. A reported subclass has a table of its own and must be listed separately.
+- **Fails fast:** a class that isn't a reported entity is rejected when the filter is created.
+- **Difference to `SnapshotFilter`:** a `SnapshotFilter` decides what a snapshot reads; an `EntityFilter` decides what
+  a diff of two snapshots contains.
+
 ## Converters
 
 A `ReportConverter<T>` turns an attribute's value into its text in the reports. That text is also what the diff

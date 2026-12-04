@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.excel.ColumnTags;
@@ -37,6 +38,10 @@ import org.os890.deltabook.excel.ReportKind;
  * The CDI event fired after the transaction of a {@link ChangeCapture} completed (synchronously, in the thread that
  * completed it): on a commit with the diff and the errors, on a rollback with the errors only. The workbooks are
  * rendered on demand.
+ *
+ * <p>Every part of a report can be narrowed to entities with an {@link EntityFilter} ({@code diff(filter)}, {@code
+ * kinds(filter)}, {@code workbooks(filter)}, {@code writeTo(directory, baseName, filter)}): several reports from one
+ * capture. The errors are never filtered.
  *
  * <pre>{@code
  * void write(@Observes ChangeReport report) {
@@ -104,11 +109,22 @@ public final class ChangeReport {
         return errors;
     }
 
+    /** The diff of the entities the filter includes; empty after a rollback. */
+    public Optional<SnapshotDiff> diff(EntityFilter filter) {
+        return diff().map(all -> all.filter(filter));
+    }
+
     /** The kinds of reports that have entries, in kind order. */
     public Set<ReportKind> kinds() {
+        return kinds(EntityFilter.ALL);
+    }
+
+    /** The kinds of reports that have entries for the entities the filter includes (errors: always), in kind order. */
+    public Set<ReportKind> kinds(EntityFilter filter) {
+        SnapshotDiff part = diff(filter).orElse(null);
         Set<ReportKind> kinds = EnumSet.noneOf(ReportKind.class);
         for (ReportKind kind : ReportKind.values()) {
-            if (ExcelReports.hasContent(kind, diff, errors)) {
+            if (ExcelReports.hasContent(kind, part, errors)) {
                 kinds.add(kind);
             }
         }
@@ -128,13 +144,23 @@ public final class ChangeReport {
         return workbooks;
     }
 
+    /** The workbooks of the reports of the entities the filter includes (the errors report unfiltered; rendered anew). */
+    public Map<ReportKind, byte[]> workbooks(EntityFilter filter) {
+        return Map.copyOf(ExcelReports.render(diff(filter).orElse(null), errors, tags));
+    }
+
     /**
      * Writes the report of the kind to the stream (not closed), also an empty one.
      *
      * @throws IllegalArgumentException for a diff report without a diff
      */
     public void write(ReportKind kind, OutputStream out) {
-        ExcelReports.write(kind, diff, errors, tags, out);
+        write(kind, EntityFilter.ALL, out);
+    }
+
+    /** Writes the report of the kind for the entities the filter includes to the stream (not closed). */
+    public void write(ReportKind kind, EntityFilter filter, OutputStream out) {
+        ExcelReports.write(kind, diff(filter).orElse(null), errors, tags, out);
     }
 
     /**
@@ -149,13 +175,21 @@ public final class ChangeReport {
 
     /** Like {@link #writeTo(Path)}, with the files named {@code <baseName>-<kind>.xlsx}. */
     public List<Path> writeTo(Path directory, String baseName) {
+        return writeTo(directory, baseName, EntityFilter.ALL);
+    }
+
+    /**
+     * Writes the reports of the entities the filter includes (and the errors report) that have entries, as {@code
+     * <baseName>-<kind>.xlsx}: e.g. one set of files per team from one capture.
+     */
+    public List<Path> writeTo(Path directory, String baseName, EntityFilter filter) {
         List<Path> files = new ArrayList<>();
         try {
             Files.createDirectories(directory);
-            for (ReportKind kind : kinds()) {
+            for (ReportKind kind : kinds(filter)) {
                 Path file = directory.resolve(fileName(baseName) + "-" + kind.id() + ".xlsx");
                 try (OutputStream out = Files.newOutputStream(file)) {
-                    write(kind, out);
+                    write(kind, filter, out);
                 }
                 files.add(file);
             }
