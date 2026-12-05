@@ -23,6 +23,7 @@ import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import jakarta.json.Json;
@@ -37,6 +38,8 @@ import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.Snapshot;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotTable;
+import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.excel.ReportKind;
 
 class ReportRenderersTest {
 
@@ -60,13 +63,13 @@ class ReportRenderersTest {
 
     @Test
     void theBuiltInFormatsAndAGivenOne() {
-        assertThat(ReportRenderers.available(List.of())).containsKeys("excel", "json", "markdown");
+        assertThat(ReportRenderers.available(List.of())).containsKeys("excel", "json", "markdown", "summary");
         ReportRenderer own = new JsonRenderer() {};
         assertThat(ReportRenderers.named("json", List.of(own))).isSameAs(own);
         assertThatThrownBy(() -> ReportRenderers.named("pdf", List.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("no report format named 'pdf' (deltabook.report.formats);"
-                        + " there are [excel, json, markdown]");
+                        + " there are [excel, json, markdown, summary]");
     }
 
     @Test
@@ -97,8 +100,61 @@ class ReportRenderersTest {
     }
 
     @Test
-    void markdown() {
-        assertThat(MarkdownRenderer.text(report))
+    void markdownHasAFilePerWorkbookAndATablePerSheet() {
+        assertThat(new MarkdownRenderer().write(report, directory, "books"))
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("books-added.md", "books-updated.md", "books-removed.md", "books-errors.md");
+
+        ColumnTags tags = (entity, column) -> column.equals("id") ? "" : column.toUpperCase(Locale.ROOT);
+        Map<ReportKind, String> texts = MarkdownReports.render("book-import", diff, report.errors(), tags);
+        assertThat(texts.get(ReportKind.ADDED))
+                .isEqualTo("""
+                        # book-import: added
+
+                        ## contents
+
+                        | sheet | entity | entries |
+                        |---|---|---|
+                        | Book | Book | 1 |
+
+                        ## Book
+
+                        | id | name | price |
+                        |---|---|---|
+                        |  | *NAME* | *PRICE* |
+                        | 3 | three | 30 |
+                        """);
+        assertThat(texts.get(ReportKind.UPDATED))
+                .endsWith("""
+                        ## Book
+
+                        | row | id | name | price |
+                        |---|---|---|---|
+                        |  |  | *NAME* | *PRICE* |
+                        | old | 1 | one | **10** |
+                        | new | 1 | one | **15** |
+                        """);
+        assertThat(texts.get(ReportKind.ERRORS))
+                .isEqualTo("""
+                        # book-import: errors
+
+                        ## errors
+
+                        | entity | key | field | message | line |
+                        |---|---|---|---|---|
+                        | Book | 9 | price | a \\| b | 12 |
+                        """);
+    }
+
+    @Test
+    void markdownCellsAreEscaped() {
+        assertThat(MarkdownReports.cell("a|b *c* _d_ `e` <f> \\g\r\nh"))
+                .isEqualTo("a\\|b \\*c\\* \\_d\\_ \\`e\\` \\<f> \\\\g<br>h");
+    }
+
+    @Test
+    void summary() {
+        assertThat(SummaryRenderer.text(report))
                 .isEqualTo("""
                         # book-import
 
@@ -117,7 +173,7 @@ class ReportRenderersTest {
                         |---|---|---|---|---|
                         | Book | 9 | price | a \\| b | line=12 |
                         """);
-        assertThat(new MarkdownRenderer().write(report, directory, "books"))
+        assertThat(new SummaryRenderer().write(report, directory, "books"))
                 .extracting(file -> file.getFileName().toString())
                 .containsExactly("books.md");
     }

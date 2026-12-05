@@ -15,19 +15,20 @@
  */
 package org.os890.deltabook.render;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.stream.Collectors;
+import java.util.Map;
 
-import org.os890.deltabook.core.ReportError;
-import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.excel.ReportKind;
 
 /**
- * A short Markdown summary ({@value #NAME}, {@code <base>.md}), e.g. for a chat or a pull request: a heading, a line
- * of the outcome and the counts, the diff as text ({@link SnapshotDiff#toText()}) and a table of the errors.
+ * The reports as Markdown ({@value #NAME}), one file per workbook and one table per sheet ({@link MarkdownReports}):
+ * {@code <base>-added.md}, {@code -updated}, {@code -removed}, {@code -errors}. A short summary instead: {@link
+ * SummaryRenderer}.
  */
 public class MarkdownRenderer implements ReportRenderer {
 
@@ -41,53 +42,16 @@ public class MarkdownRenderer implements ReportRenderer {
 
     @Override
     public List<Path> write(ReportContent report, Path directory, String baseName) {
-        if (!report.hasContent()) {
-            return List.of();
-        }
-        String text = text(report);
-        return List.of(Files.write(directory, baseName + ".md", out -> {
+        Map<ReportKind, String> texts =
+                MarkdownReports.render(report.name(), report.diff(), report.errors(), report.tags());
+        List<Path> files = new ArrayList<>();
+        texts.forEach((kind, text) -> files.add(Files.write(directory, baseName + "-" + kind.id() + ".md", out -> {
             try {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
-            } catch (java.io.IOException e) {
-                throw new java.io.UncheckedIOException(e);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
-        }));
-    }
-
-    /** The Markdown text of the report. */
-    static String text(ReportContent report) {
-        StringBuilder text = new StringBuilder("# ").append(report.name()).append("\n\n");
-        List<String> summary = new ArrayList<>();
-        summary.add(report.full() ? "full report" : report.outcome().toLowerCase(Locale.ROOT).replace('_', ' '));
-        if (report.diff() != null) {
-            int added = report.diff().counts().stream().mapToInt(SnapshotDiff.Counts::added).sum();
-            int updated = report.diff().counts().stream().mapToInt(SnapshotDiff.Counts::updated).sum();
-            int removed = report.diff().counts().stream().mapToInt(SnapshotDiff.Counts::removed).sum();
-            summary.add(added + " added, " + updated + " updated, " + removed + " removed");
-        }
-        summary.add(report.errors().size() + (report.errors().size() == 1 ? " error" : " errors"));
-        text.append(String.join(" · ", summary)).append('\n');
-        if (report.diff() != null && !report.diff().isEmpty()) {
-            text.append("\n```text\n").append(report.diff().toText()).append("\n```\n");
-        }
-        if (!report.errors().isEmpty()) {
-            text.append("\n## Errors\n\n| entity | key | field | message | details |\n|---|---|---|---|---|\n");
-            for (ReportError error : report.errors()) {
-                String details = error.details().entrySet().stream()
-                        .map(detail -> detail.getKey() + "=" + detail.getValue())
-                        .collect(Collectors.joining(", "));
-                text.append("| ").append(cell(error.entity()))
-                        .append(" | ").append(cell(error.key()))
-                        .append(" | ").append(cell(error.field()))
-                        .append(" | ").append(cell(error.message()))
-                        .append(" | ").append(cell(details))
-                        .append(" |\n");
-            }
-        }
-        return text.toString();
-    }
-
-    private static String cell(String value) {
-        return value == null ? "" : value.replace("|", "\\|").replace("\r", "").replace("\n", "<br>");
+        })));
+        return files;
     }
 }

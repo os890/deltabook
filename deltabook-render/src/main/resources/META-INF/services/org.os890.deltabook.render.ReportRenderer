@@ -15,3 +15,4 @@
 org.os890.deltabook.render.ExcelRenderer
 org.os890.deltabook.render.JsonRenderer
 org.os890.deltabook.render.MarkdownRenderer
+org.os890.deltabook.render.SummaryRenderer

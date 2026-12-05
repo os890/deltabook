@@ -136,19 +136,23 @@ public abstract class SnapshotStoreScenarios {
 
     @Test
     void theReportFormatsOfTheConfigurationAndChosenOnes(@TempDir Path out) throws Exception {
-        TestConfig.set(ChangeReport.FORMATS, "excel, json, markdown");
+        TestConfig.set(ChangeReport.FORMATS, "excel, json, markdown, summary");
         bookImport.run(INITIAL, collector::count);
         ChangeReport report = collector.reports().getFirst();
 
         assertThat(report.writeTo(out))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("book-import-added.xlsx", "book-import.json", "book-import.md");
+                .containsExactly(
+                        "book-import-added.xlsx", "book-import.json", "book-import-added.md", "book-import.md");
+        assertThat(java.nio.file.Files.readString(out.resolve("book-import-added.md")))
+                .startsWith("# book-import: added\n\n## contents\n\n| sheet | entity | entries |")
+                .contains("\n## Book\n\n| id | name | price | genre |\n|---|---|---|---|\n| *BOOK\\_ID* |");
         assertThat(java.nio.file.Files.readString(out.resolve("book-import.md")))
                 .startsWith("# book-import\n\ncommitted · 5 added, 0 updated, 0 removed · 0 errors");
 
         assertThat(report.writeTo(out, "books", EntityFilter.of(Book.class), "markdown", TextRenderer.NAME))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("books.md", "books.txt");
+                .containsExactly("books-added.md", "books.txt");
         assertThat(java.nio.file.Files.readString(out.resolve("books.txt"))).startsWith("Book: 3 added");
         assertThatThrownBy(() -> report.writeTo(out, "x", EntityFilter.ALL, "pdf"))
                 .isInstanceOf(IllegalArgumentException.class)

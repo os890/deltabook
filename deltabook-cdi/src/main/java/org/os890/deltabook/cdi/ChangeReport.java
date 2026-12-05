@@ -228,7 +228,7 @@ public final class ChangeReport {
     /**
      * Writes the reports of the entities the filter includes (and the errors) in the given formats: {@code excel}
      * ({@code <baseName>-<kind>.xlsx}), {@code json} ({@code <baseName>.json}), {@code markdown} ({@code
-     * <baseName>.md}) or a custom renderer's.
+     * <baseName>-<kind>.md}), {@code summary} ({@code <baseName>.md}) or a custom renderer's.
      *
      * @return the written files, in the order of the formats
      * @throws IllegalArgumentException for an unknown format
