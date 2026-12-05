@@ -33,10 +33,13 @@ class MainTest {
                 .extracting(file -> file.getFileName().toString())
                 .containsExactly(
                         "1-initial-added.xlsx",
+                        "1-initial-overview.xlsx",
                         "2-changes-added.xlsx",
                         "2-changes-updated.xlsx",
                         "2-changes-removed.xlsx",
-                        "3-invalid-errors.xlsx");
+                        "2-changes-overview.xlsx",
+                        "3-invalid-errors.xlsx",
+                        "3-invalid-overview.xlsx");
         assertThat(files).allSatisfy(file -> assertThat(file).isRegularFile().isNotEmptyFile());
     }
 }

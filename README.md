@@ -46,7 +46,8 @@ handed in.
 
 ## Quick start
 
-**All in one:** the CDI integration and every format (Excel, JSON, Markdown):
+**All in one:** the CDI integration, every format (Excel, JSON, Markdown) and the
+[report statistics](#statistics-a-summary-sheet-and-an-overview):
 
 ```xml
 <dependency>
@@ -713,6 +714,54 @@ public class TextRenderer implements ReportRenderer {
 Register it through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.render.ReportRenderer`) or as a CDI
 bean, which wins over a `ServiceLoader` renderer of the same name.
 
+#### Statistics: a summary sheet and an overview
+
+With the module `deltabook-report-stats` on the class path (it is in `deltabook-all`), the `excel` and `markdown`
+formats add statistics, only in addition: without the module the reports are exactly the same, with no empty
+placeholders.
+
+**Add the module:**
+
+```xml
+<dependency>
+    <groupId>org.os890.deltabook</groupId>
+    <artifactId>deltabook-report-stats</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+**Sheet 0 `summary` in every report,** in front of `contents`, e.g. in `book-import-updated.xlsx` (in Markdown: a
+section after the heading):
+
+| report | kind | outcome | written at | sheets | entries |
+|---|---|---|---|---|---|
+| book-import | updated | committed | 2026-12-05 11:40 | 2 | 12 |
+
+| entity | entries | share | changed cells | most changed columns |
+|---|---|---|---|---|
+| Book | 9 | 75 % | 14 | price (8), title (4), genre (2) |
+| Genre | 3 | 25 % | 3 | name (3) |
+| total | 12 | 100 % | 17 | |
+
+The added and removed reports have the same summary without the two "changed" columns; the errors report counts the
+errors per entity, per field and per message.
+
+**An overview of all reports,** `book-import-overview.xlsx` (`.md`), next to the other reports:
+
+| entity | entries before | entries after | added | updated | removed | changes |
+|---|---|---|---|---|---|---|
+| Genre | 4 | 5 | 1 | 3 | 0 | 4 |
+| Book | 120 | 123 | 5 | 9 | 2 | 16 |
+| total | 124 | 128 | 6 | 12 | 2 | 20 |
+
+Above it the report (name, outcome, when it was written, entities, changes, errors), below it the reports written with
+their entries. A full report gets both too, also when it is streamed. A report with nothing to report gets no
+overview.
+
+**Contributions of your own:** a `ReportContribution` (`deltabook-render`, registered through the `ServiceLoader`)
+adds sheets in front of the reports (`leadingSheets`) and reports of its own (`reports`), as format-neutral tables
+(`ReportSheet`, `ReportTable`, `ExtraReport`) that the `excel` and `markdown` formats render.
+
 ### 10. Large data: the file store or your own store
 
 By default both snapshots are kept in memory as text. For large tables, choose another store with one configuration
@@ -1044,13 +1093,14 @@ context for a request-scoped one.
 
 | Module | Contents | Dependencies |
 |---|---|---|
-| `deltabook-all` | all in one: `deltabook-cdi` and every format | cdi, excel, json, markdown |
+| `deltabook-all` | all in one: `deltabook-cdi`, every format and the report statistics | cdi, excel, json, markdown, report-stats |
 | `deltabook-api` | `@Reported`, `@ReportKey`, `ReportConverter`, `DefaultReportConverter` | none |
 | `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`, `ReportKind`, `ColumnTags`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
-| `deltabook-render` | the renderer SPI: `ReportRenderer`, `ReportContent`, `ReportRenderers` | core |
+| `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`) and the contribution SPI (`ReportContribution`, `ReportSheet`, `ReportTable`, `ExtraReport`, `ReportContributions`) | core |
 | `deltabook-excel` | the format `excel`: `ExcelReports`, `ExcelRenderer` | core, render, Apache POI |
 | `deltabook-json` | the format `json`: `JsonRenderer` | core, render, JSON-P API (provided; an implementation at runtime) |
 | `deltabook-markdown` | the formats `markdown` and `summary`: `MarkdownReports`, `MarkdownRenderer`, `SummaryRenderer` | core, render |
+| `deltabook-report-stats` | the [statistics](#statistics-a-summary-sheet-and-an-overview): a `summary` sheet in front of every report and an `overview` report (`ReportStats`, a `ReportContribution`) | core, render |
 | `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
 | `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Apache Johnzon | not published |

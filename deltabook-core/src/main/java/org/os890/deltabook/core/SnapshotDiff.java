@@ -78,6 +78,8 @@ public record SnapshotDiff(List<EntityDiff> entities) {
         List<Row> added = new ArrayList<>();
         List<Row> removed = new ArrayList<>();
         List<UpdatedRow> updated = new ArrayList<>();
+        int entriesBefore = 0;
+        int entriesAfter = 0;
         try (RowCursor old = checked(entity, before == null ? EMPTY.cursor() : before.cursor());
                 RowCursor current = checked(entity, after == null ? EMPTY.cursor() : after.cursor())) {
             Row oldRow = next(old);
@@ -85,12 +87,16 @@ public record SnapshotDiff(List<EntityDiff> entities) {
             while (oldRow != null || newRow != null) {
                 int order = oldRow == null ? 1 : newRow == null ? -1 : oldRow.key().compareTo(newRow.key());
                 if (order < 0) {
+                    entriesBefore++;
                     removed.add(oldRow);
                     oldRow = next(old);
                 } else if (order > 0) {
+                    entriesAfter++;
                     added.add(newRow);
                     newRow = next(current);
                 } else {
+                    entriesBefore++;
+                    entriesAfter++;
                     if (!oldRow.values().equals(newRow.values())) {
                         List<Integer> changed = new ArrayList<>();
                         for (int i = 0; i < newRow.values().size(); i++) {
@@ -105,7 +111,7 @@ public record SnapshotDiff(List<EntityDiff> entities) {
                 }
             }
         }
-        return new EntityDiff(entity, columns, added, removed, updated);
+        return new EntityDiff(entity, columns, added, removed, updated, entriesBefore, entriesAfter);
     }
 
     private static List<String> names(List<Column> columns) {

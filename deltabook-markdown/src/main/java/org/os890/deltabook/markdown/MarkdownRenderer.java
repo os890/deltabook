@@ -29,7 +29,9 @@ import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.SnapshotSource;
+import org.os890.deltabook.render.ExtraReport;
 import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportContributions;
 import org.os890.deltabook.render.ReportRenderer;
 
 /**
@@ -51,14 +53,10 @@ public class MarkdownRenderer implements ReportRenderer {
     public List<Path> write(ReportContent report, Path directory, String baseName) {
         List<Path> files = new ArrayList<>();
         for (Map.Entry<ReportKind, String> text : MarkdownReports.render(report).entrySet()) {
-            byte[] bytes = text.getValue().getBytes(StandardCharsets.UTF_8);
-            files.add(ReportRenderer.writeFile(directory, baseName + "-" + text.getKey().id() + ".md", out -> {
-                try {
-                    out.write(bytes);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }));
+            files.add(file(directory, baseName + "-" + text.getKey().id() + ".md", text.getValue()));
+        }
+        if (report.hasContent()) {
+            files.addAll(extra(report.name(), ReportContributions.reports(report), directory, baseName));
         }
         return files;
     }
@@ -75,9 +73,32 @@ public class MarkdownRenderer implements ReportRenderer {
         if (snapshot.tables().stream().noneMatch(table -> filter.includes(table.entity()) && table.size() > 0)) {
             return List.of();
         }
-        return List.of(ReportRenderer.writeFile(directory, baseName + "-" + ReportKind.ADDED.id() + ".md", out -> {
+        List<Path> files = new ArrayList<>();
+        files.add(ReportRenderer.writeFile(directory, baseName + "-" + ReportKind.ADDED.id() + ".md", out -> {
             Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
             MarkdownReports.writeFull(name, snapshot, filter, tags, writer);
         }));
+        files.addAll(extra(name, ReportContributions.reportsOfFull(name, snapshot, filter), directory, baseName));
+        return files;
+    }
+
+    /** The files of the reports the contributions add: {@code <base>-<id>.md}. */
+    private static List<Path> extra(String name, List<ExtraReport> reports, Path directory, String baseName) {
+        List<Path> files = new ArrayList<>();
+        for (ExtraReport report : reports) {
+            files.add(file(directory, baseName + "-" + report.id() + ".md", MarkdownReports.text(name, report)));
+        }
+        return files;
+    }
+
+    private static Path file(Path directory, String fileName, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        return ReportRenderer.writeFile(directory, fileName, out -> {
+            try {
+                out.write(bytes);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
     }
 }

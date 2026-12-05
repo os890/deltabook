@@ -44,6 +44,7 @@
         <module>deltabook-excel</module>
         <module>deltabook-json</module>
         <module>deltabook-markdown</module>
+        <module>deltabook-report-stats</module>
         <module>deltabook-cdi</module>
         <module>deltabook-all</module>
         <module>deltabook-assertj</module>
@@ -136,6 +137,11 @@
             <dependency>
                 <groupId>org.os890.deltabook</groupId>
                 <artifactId>deltabook-markdown</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-report-stats</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

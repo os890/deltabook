@@ -21,6 +21,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +48,11 @@ import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotSource;
 import org.os890.deltabook.core.TableSource;
 import org.os890.deltabook.core.UpdatedRow;
+import org.os890.deltabook.render.ExtraReport;
 import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportContributions;
+import org.os890.deltabook.render.ReportSheet;
+import org.os890.deltabook.render.ReportTable;
 
 /**
  * Writes the reports with POI's streaming workbook ({@value #WINDOW} rows per sheet in memory, the rest in a temporary
@@ -72,14 +77,51 @@ public final class ExcelReports {
 
     private ExcelReports() {}
 
-    /** Every workbook of the content that has entries, e.g. of a {@code ChangeReport}'s {@code content()}. */
+    /**
+     * Every workbook of the content that has entries, e.g. of a {@code ChangeReport}'s {@code content()}, with the
+     * sheets of the {@link ReportContributions} in front.
+     */
     public static Map<ReportKind, byte[]> render(ReportContent report) {
-        return render(report.diff(), report.errors(), report.tags());
+        Map<ReportKind, byte[]> reports = new EnumMap<>(ReportKind.class);
+        for (ReportKind kind : ReportKind.values()) {
+            if (kind.hasContent(report.diff(), report.errors())) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                write(kind, report, out);
+                reports.put(kind, out.toByteArray());
+            }
+        }
+        return reports;
     }
 
-    /** Writes one workbook of the content (also an empty one); the stream is not closed. */
+    /**
+     * Writes one workbook of the content (also an empty one), with the sheets of the {@link ReportContributions} in
+     * front when it has entries; the stream is not closed.
+     */
     public static void write(ReportKind kind, ReportContent report, OutputStream out) {
-        write(kind, report.diff(), report.errors(), report.tags(), out);
+        List<ReportSheet> leading = kind.hasContent(report.diff(), report.errors())
+                ? ReportContributions.leadingSheets(kind, report)
+                : List.of();
+        write(kind, report.diff(), report.errors(), report.tags(), leading, out);
+    }
+
+    /** The workbooks of the reports the {@link ReportContributions} add, by their ids (e.g. {@code overview}). */
+    public static Map<String, byte[]> renderExtra(ReportContent report) {
+        Map<String, byte[]> reports = new LinkedHashMap<>();
+        for (ExtraReport extra : ReportContributions.reports(report)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            write(extra, out);
+            reports.put(extra.id(), out.toByteArray());
+        }
+        return reports;
+    }
+
+    /** Writes a report a contribution adds, a sheet per sheet; the stream is not closed. */
+    public static void write(ExtraReport report, OutputStream out) {
+        write(out, workbook -> {
+            Styles styles = new Styles(workbook);
+            SheetNames names = new SheetNames();
+            report.sheets().forEach(sheet -> contributed(workbook, names, styles, sheet));
+        });
     }
 
     /**
@@ -109,15 +151,30 @@ public final class ExcelReports {
      */
     public static void write(
             ReportKind kind, SnapshotDiff diff, List<ReportError> errors, ColumnTags tags, OutputStream out) {
+        write(kind, diff, errors, tags, List.of(), out);
+    }
+
+    private static void write(
+            ReportKind kind,
+            SnapshotDiff diff,
+            List<ReportError> errors,
+            ColumnTags tags,
+            List<ReportSheet> leading,
+            OutputStream out) {
         if (kind != ReportKind.ERRORS && diff == null) {
             throw new IllegalArgumentException("the " + kind.id() + " report needs a diff");
         }
-        switch (kind) {
-            case ADDED -> write(out, workbook -> rows(workbook, diff, tags, EntityDiff::added));
-            case REMOVED -> write(out, workbook -> rows(workbook, diff, tags, EntityDiff::removed));
-            case UPDATED -> write(out, workbook -> updated(workbook, diff, tags));
-            case ERRORS -> write(out, workbook -> errors(workbook, errors));
-        }
+        write(out, workbook -> {
+            Styles styles = new Styles(workbook);
+            SheetNames names = new SheetNames();
+            leading.forEach(sheet -> contributed(workbook, names, styles, sheet));
+            switch (kind) {
+                case ADDED -> rows(workbook, names, styles, diff, tags, EntityDiff::added);
+                case REMOVED -> rows(workbook, names, styles, diff, tags, EntityDiff::removed);
+                case UPDATED -> updated(workbook, names, styles, diff, tags);
+                case ERRORS -> errors(workbook, names, styles, errors);
+            }
+        });
     }
 
     /** The added report (also when empty), without column tags. */
@@ -151,10 +208,31 @@ public final class ExcelReports {
      * a stream: with a stored snapshot, memory stays low however many entries there are. The stream is not closed.
      */
     public static void writeFull(SnapshotSource snapshot, EntityFilter filter, ColumnTags tags, OutputStream out) {
+        writeFull(snapshot, filter, tags, List.of(), out);
+    }
+
+    /**
+     * {@link #writeFull(SnapshotSource, EntityFilter, ColumnTags, OutputStream)}, with the sheets of the {@link
+     * ReportContributions} in front.
+     *
+     * @param name the report's name
+     */
+    public static void writeFull(
+            String name, SnapshotSource snapshot, EntityFilter filter, ColumnTags tags, OutputStream out) {
+        writeFull(snapshot, filter, tags, ReportContributions.leadingSheetsOfFull(name, snapshot, filter), out);
+    }
+
+    private static void writeFull(
+            SnapshotSource snapshot,
+            EntityFilter filter,
+            ColumnTags tags,
+            List<ReportSheet> leading,
+            OutputStream out) {
         write(out, workbook -> {
             Styles styles = new Styles(workbook);
-            Contents contents = new Contents(workbook, styles);
             SheetNames names = new SheetNames();
+            leading.forEach(sheet -> contributed(workbook, names, styles, sheet));
+            Contents contents = new Contents(workbook, styles);
             for (TableSource table : snapshot.tables()) {
                 if (!filter.includes(table.entity()) || table.size() == 0) {
                     continue;
@@ -177,14 +255,32 @@ public final class ExcelReports {
         return snapshot.tables().stream().anyMatch(table -> filter.includes(table.entity()) && table.size() > 0);
     }
 
+    /** A sheet a contribution adds: its tables one below the other, each with its title and a bold header row. */
+    private static void contributed(SXSSFWorkbook workbook, SheetNames names, Styles styles, ReportSheet contributed) {
+        Sheet sheet = workbook.createSheet(names.forEntity(contributed.name()));
+        int next = 0;
+        for (ReportTable table : contributed.tables()) {
+            if (next > 0) {
+                next++; // an empty row between tables
+            }
+            if (!table.title().isEmpty()) {
+                headerCell(sheet.createRow(next++), 0, table.title(), styles.header);
+            }
+            headerRow(sheet.createRow(next++), 0, table.columns(), styles.header);
+            for (List<String> row : table.rows()) {
+                textRow(sheet.createRow(next++), 0, row, null, null);
+            }
+        }
+    }
+
     private static void rows(
             SXSSFWorkbook workbook,
+            SheetNames names,
+            Styles styles,
             SnapshotDiff diff,
             ColumnTags tags,
             Function<EntityDiff, List<org.os890.deltabook.core.Row>> rowsOf) {
-        Styles styles = new Styles(workbook);
         Contents contents = new Contents(workbook, styles);
-        SheetNames names = new SheetNames();
         for (EntityDiff entity : diff.entities()) {
             List<org.os890.deltabook.core.Row> rows = rowsOf.apply(entity);
             if (rows.isEmpty()) {
@@ -200,10 +296,9 @@ public final class ExcelReports {
         }
     }
 
-    private static void updated(SXSSFWorkbook workbook, SnapshotDiff diff, ColumnTags tags) {
-        Styles styles = new Styles(workbook);
+    private static void updated(
+            SXSSFWorkbook workbook, SheetNames names, Styles styles, SnapshotDiff diff, ColumnTags tags) {
         Contents contents = new Contents(workbook, styles);
-        SheetNames names = new SheetNames();
         for (EntityDiff entity : diff.entities()) {
             if (entity.updated().isEmpty()) {
                 continue;
@@ -223,14 +318,13 @@ public final class ExcelReports {
         }
     }
 
-    private static void errors(SXSSFWorkbook workbook, List<ReportError> errors) {
-        Styles styles = new Styles(workbook);
-        Sheet sheet = workbook.createSheet("errors");
+    private static void errors(SXSSFWorkbook workbook, SheetNames names, Styles styles, List<ReportError> errors) {
+        Sheet sheet = workbook.createSheet(names.forEntity("errors"));
         Set<String> details = new LinkedHashSet<>();
         errors.forEach(error -> details.addAll(error.details().keySet()));
-        List<String> names = new ArrayList<>(List.of("entity", "key", "field", "message"));
-        names.addAll(details);
-        headerRow(sheet.createRow(0), 0, names, styles.header);
+        List<String> columns = new ArrayList<>(List.of("entity", "key", "field", "message"));
+        columns.addAll(details);
+        headerRow(sheet.createRow(0), 0, columns, styles.header);
         sheet.createFreezePane(0, 1);
         int next = 1;
         for (ReportError error : errors) {

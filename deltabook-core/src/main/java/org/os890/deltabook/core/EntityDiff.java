@@ -26,9 +26,17 @@ import java.util.Objects;
  * @param added entries only in the snapshot after
  * @param removed entries only in the snapshot before
  * @param updated entries in both with different values
+ * @param entriesBefore the entity's entries in the snapshot before
+ * @param entriesAfter the entity's entries in the snapshot after
  */
 public record EntityDiff(
-        String entity, List<Column> columns, List<Row> added, List<Row> removed, List<UpdatedRow> updated) {
+        String entity,
+        List<Column> columns,
+        List<Row> added,
+        List<Row> removed,
+        List<UpdatedRow> updated,
+        int entriesBefore,
+        int entriesAfter) {
 
     public EntityDiff {
         Objects.requireNonNull(entity, "entity");

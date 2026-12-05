@@ -28,8 +28,8 @@
     <artifactId>deltabook-all</artifactId>
     <name>deltabook :: All</name>
     <description>
-        All in one: the CDI integration and every format (excel, json, markdown, summary). For fewer
-        dependencies, depend on deltabook-cdi and only the format modules you need instead.
+        All in one: the CDI integration, every format (excel, json, markdown, summary) and the report statistics.
+        For fewer dependencies, depend on deltabook-cdi and only the modules you need instead.
     </description>
 
     <dependencies>
@@ -48,6 +48,10 @@
         <dependency>
             <groupId>org.os890.deltabook</groupId>
             <artifactId>deltabook-markdown</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.os890.deltabook</groupId>
+            <artifactId>deltabook-report-stats</artifactId>
         </dependency>
     </dependencies>
 

@@ -123,11 +123,13 @@ public abstract class SnapshotStoreScenarios {
                     .writeFullReport(entityManager, "inventory", out, SnapshotFilter.ALL, EntityFilter.of(Book.class));
         }
 
-        assertThat(files).extracting(file -> file.getFileName().toString()).containsExactly("inventory-added.xlsx");
+        assertThat(files)
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("inventory-added.xlsx", "inventory-overview.xlsx");
         try (Workbook workbook = new XSSFWorkbook(files.getFirst().toFile())) {
             List<String> sheets = new ArrayList<>();
             workbook.forEach(sheet -> sheets.add(sheet.getSheetName()));
-            assertThat(sheets).containsExactly("contents", "Book");
+            assertThat(sheets).containsExactly("summary", "contents", "Book");
             // two header rows (the BookColumnTags bean), three books
             assertThat(workbook.getSheet("Book").getLastRowNum()).isEqualTo(4);
         }
@@ -142,17 +144,18 @@ public abstract class SnapshotStoreScenarios {
 
         assertThat(report.writeTo(out))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly(
-                        "book-import-added.xlsx", "book-import.json", "book-import-added.md", "book-import.md");
+                .containsExactly("book-import-added.xlsx", "book-import-overview.xlsx", "book-import.json",
+                        "book-import-added.md", "book-import-overview.md", "book-import.md");
         assertThat(java.nio.file.Files.readString(out.resolve("book-import-added.md")))
-                .startsWith("# book-import: added\n\n## contents\n\n| sheet | entity | entries |")
+                .startsWith("# book-import: added\n\n## summary\n\n**report**\n\n")
+                .contains("\n## contents\n\n| sheet | entity | entries |")
                 .contains("\n## Book\n\n| id | name | price | genre |\n|---|---|---|---|\n| *BOOK\\_ID* |");
         assertThat(java.nio.file.Files.readString(out.resolve("book-import.md")))
                 .startsWith("# book-import\n\ncommitted · 5 added, 0 updated, 0 removed · 0 errors");
 
         assertThat(report.writeTo(out, "books", EntityFilter.of(Book.class), "markdown", TextRenderer.NAME))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("books-added.md", "books.txt");
+                .containsExactly("books-added.md", "books-overview.md", "books.txt");
         assertThat(java.nio.file.Files.readString(out.resolve("books.txt"))).startsWith("Book: 3 added");
         assertThatThrownBy(() -> report.writeTo(out, "x", EntityFilter.ALL, "pdf"))
                 .isInstanceOf(IllegalArgumentException.class)

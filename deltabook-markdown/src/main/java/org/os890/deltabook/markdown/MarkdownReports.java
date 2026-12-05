@@ -20,6 +20,7 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +39,11 @@ import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotSource;
 import org.os890.deltabook.core.TableSource;
 import org.os890.deltabook.core.UpdatedRow;
+import org.os890.deltabook.render.ExtraReport;
 import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportContributions;
+import org.os890.deltabook.render.ReportSheet;
+import org.os890.deltabook.render.ReportTable;
 
 /**
  * The reports as Markdown, in the layout of the workbooks (module {@code deltabook-excel}): one text per report, one
@@ -59,9 +64,34 @@ public final class MarkdownReports {
 
     private MarkdownReports() {}
 
-    /** Every report of the content that has entries ({@link ReportKind#hasContent}). */
+    /**
+     * Every report of the content that has entries ({@link ReportKind#hasContent}), with the sheets of the {@link
+     * ReportContributions} in front (a section each, after the heading).
+     */
     public static Map<ReportKind, String> render(ReportContent report) {
-        return render(report.name(), report.diff(), report.errors(), report.tags());
+        Map<ReportKind, String> reports = new EnumMap<>(ReportKind.class);
+        for (ReportKind kind : ReportKind.values()) {
+            if (kind.hasContent(report.diff(), report.errors())) {
+                reports.put(kind, text(kind, report.name(), report.diff(), report.errors(), report.tags(),
+                        ReportContributions.leadingSheets(kind, report)));
+            }
+        }
+        return reports;
+    }
+
+    /** The texts of the reports the {@link ReportContributions} add, by their ids (e.g. {@code overview}). */
+    public static Map<String, String> renderExtra(ReportContent report) {
+        Map<String, String> reports = new LinkedHashMap<>();
+        ReportContributions.reports(report).forEach(extra -> reports.put(extra.id(), text(report.name(), extra)));
+        return reports;
+    }
+
+    /** A report a contribution adds: a heading ({@code # <name>: <id>}) and a section per sheet. */
+    public static String text(String name, ExtraReport report) {
+        StringBuilder text = new StringBuilder("# ").append(cell(name)).append(": ").append(cell(report.id()))
+                .append('\n');
+        report.sheets().forEach(sheet -> section(text, sheet));
+        return text.toString();
     }
 
     /**
@@ -91,10 +121,21 @@ public final class MarkdownReports {
      */
     public static String text(
             ReportKind kind, String name, SnapshotDiff diff, List<ReportError> errors, ColumnTags tags) {
+        return text(kind, name, diff, errors, tags, List.of());
+    }
+
+    private static String text(
+            ReportKind kind,
+            String name,
+            SnapshotDiff diff,
+            List<ReportError> errors,
+            ColumnTags tags,
+            List<ReportSheet> leading) {
         if (kind != ReportKind.ERRORS && diff == null) {
             throw new IllegalArgumentException("the " + kind.id() + " report needs a diff");
         }
         StringBuilder text = new StringBuilder("# ").append(cell(name)).append(": ").append(kind.id()).append('\n');
+        leading.forEach(sheet -> section(text, sheet));
         switch (kind) {
             case ADDED -> rows(text, diff, tags, EntityDiff::added);
             case REMOVED -> rows(text, diff, tags, EntityDiff::removed);
@@ -106,8 +147,8 @@ public final class MarkdownReports {
 
     /**
      * Writes the full report of a snapshot (the layout of the added report: every entry of the entities the filter
-     * includes) straight from its tables, as a stream: with a stored snapshot, memory stays low however many entries
-     * there are. The writer is not closed.
+     * includes, after the sheets of the {@link ReportContributions}) straight from its tables, as a stream: with a
+     * stored snapshot, memory stays low however many entries there are. The writer is not closed.
      *
      * @param tags the column tags, or {@code null} for none
      * @throws UncheckedIOException when the writer fails
@@ -117,6 +158,7 @@ public final class MarkdownReports {
         try {
             StringBuilder text = new StringBuilder("# ").append(cell(name)).append(": ")
                     .append(ReportKind.ADDED.id()).append('\n');
+            ReportContributions.leadingSheetsOfFull(name, snapshot, filter).forEach(sheet -> section(text, sheet));
             text.append("\n## contents\n\n| sheet | entity | entries |\n|---|---|---|\n");
             List<? extends TableSource> tables = snapshot.tables().stream()
                     .filter(table -> filter.includes(table.entity()) && table.size() > 0)
@@ -188,6 +230,20 @@ public final class MarkdownReports {
             values.add(cell(error.message()));
             details.forEach(detail -> values.add(cell(error.details().getOrDefault(detail, ""))));
             line(text, values);
+        }
+    }
+
+    /** A sheet a contribution adds: a section ({@code ## <name>}) with its tables, each after its title in bold. */
+    private static void section(StringBuilder text, ReportSheet sheet) {
+        text.append("\n## ").append(cell(sheet.name())).append('\n');
+        for (ReportTable table : sheet.tables()) {
+            text.append('\n');
+            if (!table.title().isEmpty()) {
+                text.append("**").append(cell(table.title())).append("**\n\n");
+            }
+            line(text, table.columns().stream().map(MarkdownReports::cell).toList());
+            separator(text, table.columns().size());
+            table.rows().forEach(row -> line(text, row.stream().map(MarkdownReports::cell).toList()));
         }
     }
 

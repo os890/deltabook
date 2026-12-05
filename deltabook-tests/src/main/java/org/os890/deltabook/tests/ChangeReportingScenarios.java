@@ -161,7 +161,8 @@ public abstract class ChangeReportingScenarios {
 
         assertThat(files)
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("book-import-added.xlsx", "book-import-updated.xlsx", "book-import-removed.xlsx");
+                .containsExactly("book-import-added.xlsx", "book-import-updated.xlsx", "book-import-removed.xlsx",
+                        "book-import-overview.xlsx"); // the overview of deltabook-report-stats
         assertThat(files).allSatisfy(file -> assertThat(Files.size(file)).isPositive());
     }
 
@@ -212,7 +213,7 @@ public abstract class ChangeReportingScenarios {
         try (Workbook workbook = read(ExcelReports.render(first.content(genres)).get(ReportKind.ADDED))) {
             List<String> sheets = new ArrayList<>();
             workbook.forEach(sheet -> sheets.add(sheet.getSheetName()));
-            assertThat(sheets).containsExactly("contents", "Genre");
+            assertThat(sheets).containsExactly("summary", "contents", "Genre"); // summary: deltabook-report-stats
         }
         collector.clear();
 
@@ -233,7 +234,7 @@ public abstract class ChangeReportingScenarios {
                 """);
         assertThat(second.writeTo(directory, "books", books))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("books-added.xlsx", "books-updated.xlsx", "books-removed.xlsx");
+                .containsExactly("books-added.xlsx", "books-updated.xlsx", "books-removed.xlsx", "books-overview.xlsx");
         assertThat(second.writeTo(directory, "genres", genres)).isEmpty();
     }
 
@@ -254,7 +255,7 @@ public abstract class ChangeReportingScenarios {
                 .hasCounts("Book", 3, 0, 0);
         assertThat(full.writeTo(directory))
                 .extracting(file -> file.getFileName().toString())
-                .containsExactly("inventory-added.xlsx");
+                .containsExactly("inventory-added.xlsx", "inventory-overview.xlsx");
         // returned, not fired: observers of changes do not get it
         assertThat(collector.reports()).isEmpty();
 
