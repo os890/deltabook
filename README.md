@@ -86,6 +86,27 @@ void write(@Observes ChangeReport report) {
 }
 ```
 
+**What you get,** e.g. after an import that added book 3, changed the title of book 2 and deleted book 4:
+
+`book-import-added.xlsx`, sheet `Book`:
+
+| id | title |
+|---|---|
+| 3 | Apache Tomcat for Busy People |
+
+`book-import-updated.xlsx`, sheet `Book` (changed cells are yellow, bold here):
+
+| row | id | title |
+|---|---|---|
+| old | 2 | **Taming Apache OpenWebBeans** |
+| new | 2 | **Taming Apache OpenWebBeans (2nd ed.)** |
+
+`book-import-removed.xlsx`, sheet `Book` (Apache Click has moved to the Apache Attic):
+
+| id | title |
+|---|---|
+| 4 | Apache Click by Example |
+
 That's all with JTA, i.e. `@Transactional` in an application server: the report follows the transaction by itself.
 The `@Default EntityManager` bean must be the business flow's own, e.g. `@Produces @PersistenceContext EntityManager
 em;`. In CDI SE with a resource-local transaction, the application also signals the commit; see
@@ -95,7 +116,8 @@ em;`. In CDI SE with a resource-local transaction, the application also signals 
 
 Each use case starts with what it is for, followed by its variants. A variant has a bold label and a listing with
 only the code it needs, so a listing can be copied as it is; the bullets after it explain it. Variants are
-alternatives unless they say otherwise.
+alternatives unless they say otherwise. Where it helps, a table shows what a sheet of the report then contains, with
+sample entries.
 
 ### 1. The changes of a business flow
 
@@ -107,6 +129,12 @@ is fired:
 |---|---|
 | commit | added, updated, removed (each only with entries), errors (if any were added) |
 | rollback | errors (if any were added); the diff is discarded |
+
+Each workbook starts with a sheet `contents` that lists its entity sheets, e.g. in `book-import-added.xlsx`:
+
+| sheet | entity | entries |
+|---|---|---|
+| Book | Book | 1 |
 
 `ChangeReport` has:
 - **State:** `name()`, `outcome()` (`COMMITTED`/`ROLLED_BACK`), `diff()` and `errors()`;
@@ -139,6 +167,12 @@ try (ChangeCapture capture = reporting.capture("book-import")) {
 }
 ```
 
+`book-import-errors.xlsx`, sheet `errors` (a column per detail name, here `line`):
+
+| entity | key | field | message | line |
+|---|---|---|---|---|
+| Book | 7 | price | the price must not be negative | 12 |
+
 - **On a commit** the errors report comes with the diff reports. **After a rollback** there is no diff, only the
   errors.
 - **Marked for rollback:** if the transaction is already marked for rollback when the capture is closed, no "after"
@@ -161,6 +195,12 @@ public class Product {
 }
 ```
 
+Sheet `Product`:
+
+| id | name |
+|---|---|
+| 1 | Feather Mug |
+
 - **Columns:** basic attributes, embedded values (flattened into all their attributes: `validity.from`,
   `validity.to`), to-one references (the referenced entry's key) and collections (see below), in declaration order.
 - **Subclasses:** a subclass without its own `@Reported` is part of its superclass's table; with its own, it has a
@@ -180,6 +220,12 @@ public class Product {
 }
 ```
 
+Sheet `Product`:
+
+| sku | name |
+|---|---|
+| M-100 | Feather Mug |
+
 - An entry deleted and inserted again with the same business key is updated, not removed and added.
 - Several `@ReportKey` attributes form a composite key. Keys may be references (an entry keyed by its two ends).
 
@@ -189,6 +235,12 @@ public class Product {
 @Reported(name = "price (EUR)", order = 1)
 BigDecimal price;
 ```
+
+Sheet `Product`, with the business key above:
+
+| sku | price (EUR) | name |
+|---|---|---|
+| M-100 | 12.9 | Feather Mug |
 
 - The ordered columns come first, the others follow in declaration order. The order is scoped to the entity class,
   and key columns stay in front.
@@ -201,6 +253,13 @@ BigDecimal price;
 BigDecimal price;
 ```
 
+Sheet `Product`, with the [`Euro` converter](#converters):
+
+| sku | name | price |
+|---|---|---|
+| M-100 | Feather Mug | 12.90 EUR |
+| H-200 | Camel Hoodie | no price |
+
 - A [converter](#converters) decides the text, and with it what counts as equal; [`nullText`](#null-text) is the
   text of `null` (`-` by default).
 
@@ -211,6 +270,13 @@ BigDecimal price;
 @ElementCollection
 Set<String> tags;       // one column: [a, b]
 ```
+
+Sheet `Product`:
+
+| sku | name | tags |
+|---|---|---|
+| M-100 | Feather Mug | [kitchen, new] |
+| H-200 | Camel Hoodie | [] |
 
 - **Where:** `@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter.
 - **Order:** the elements are sorted, so the order a database returns doesn't count as a change. A `List` with
@@ -256,7 +322,12 @@ public class Genre {
 }
 ```
 
-The books' sheet has the columns `id`, `title` and `name`.
+Sheet `Book`:
+
+| id | title | name |
+|---|---|---|
+| 1 | Apache DeltaSpike Unleashed | CDI Extensions |
+| 3 | Apache Tomcat for Busy People | Servers |
 
 **The relationship as a column too:**
 
@@ -265,6 +336,12 @@ The books' sheet has the columns `id`, `title` and `name`.
 @Reported(follow = true)                 // followed for its own sheet
 @ManyToOne Genre genre;
 ```
+
+Sheet `Book`:
+
+| id | title | genre | name |
+|---|---|---|---|
+| 1 | Apache DeltaSpike Unleashed | CDI | CDI Extensions |
 
 **Group markers, so that the genre doesn't need the book class:**
 
@@ -294,6 +371,12 @@ public class Book {
 String code;
 ```
 
+Sheet `Book`, with the genre's name added too:
+
+| id | title | Genre.code | name |
+|---|---|---|---|
+| 1 | Apache DeltaSpike Unleashed | CDI | CDI Extensions |
+
 **Further along, the shelf's label in the books' sheet (book → genre → shelf),** in `Genre`:
 
 ```java
@@ -308,12 +391,24 @@ and in `Shelf`:
 String label;
 ```
 
-**A column per path, e.g. for a person who is a book's author and its publisher:**
+Sheet `Book`:
+
+| id | title | name | label |
+|---|---|---|---|
+| 1 | Apache DeltaSpike Unleashed | CDI Extensions | Front |
+
+**A column per path, e.g. for a book's author and publisher, both a `Person`:**
 
 ```java
 @Reported(group = Catalog.Books.class, useAsMultiColumn = true)   // Person[author].name, Person[publisher].name
 String name;
 ```
+
+Sheet `Book`:
+
+| id | title | Person[author].name | Person[publisher].name |
+|---|---|---|---|
+| 1 | Apache DeltaSpike Unleashed | Ann | Bob |
 
 **The titles of a genre's books in the genres' sheet (to-many),** in `Genre`:
 
@@ -327,9 +422,16 @@ and in `Book`:
 
 ```java
 @Reported
-@Reported(group = Catalog.Genres.class)  // the genres' sheet: title [Dune, Emma]
+@Reported(group = Catalog.Genres.class)  // the genres' sheet: the titles of each genre's books
 String title;
 ```
+
+Sheet `Genre`:
+
+| code | name | title |
+|---|---|---|
+| CDI | CDI Extensions | [Apache DeltaSpike Unleashed, Taming Apache OpenWebBeans] |
+| SRV | Servers | [Apache Tomcat for Busy People] |
 
 - **Groups:** `@Reported(group = …)` on the class, a marker class or interface unique among the reported entities;
   without it, the entity class itself.
@@ -347,7 +449,8 @@ String title;
   along the first relationship in declaration order. Limit a relationship's `follow` to steer which path counts, or
   use `useAsMultiColumn` (above) for a column per path.
 - **Values:** along to-one relationships one value. Along a to-many relationship each column lists the texts of every
-  reached entry, `[Dune, Emma]`, in the order of their keys, so the columns of one entity line up.
+  reached entry, `[Apache DeltaSpike Unleashed, Taming Apache OpenWebBeans]`, in the order of their keys, so the
+  columns of one entity line up.
 - **Position:** after the sheet's own columns, by the position of their entity's sheet (entities without a sheet
   last), then by path.
 - **In the diff:** an added column is part of the entry, so renaming a genre also shows its books as updated.
@@ -417,6 +520,13 @@ baseline, or the first report of a new installation.
 reporting.fullReport("inventory").writeTo(dir);   // inventory-added.xlsx
 ```
 
+`inventory-added.xlsx`, sheet `Book`: every entry, as added:
+
+| id | title |
+|---|---|
+| 1 | Apache DeltaSpike Unleashed |
+| 2 | Taming Apache OpenWebBeans |
+
 **Some entities:**
 
 ```java
@@ -434,7 +544,7 @@ reporting.writeFullReport("inventory", dir, EntityFilter.ALL);
   state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
-- **Streaming:** `writeFullReport` builds no diff in memory. With the
+- **Streaming:** `writeFullReport` writes the Excel workbook and builds no diff in memory. With the
   [file store](#10-large-data-the-file-store-or-your-own-store), or any store that keeps its rows outside the heap,
   memory stays at about one chunk. Tables the `EntityFilter` excludes are not read at all.
 - **Another `EntityManager`** than the `@Default` one: `fullReport(em, name, filter)` and `writeFullReport(em, name,
@@ -482,12 +592,13 @@ SnapshotDiff diff = SnapshotDiff.of(Snapshots.load(file), Snapshots.take(entityM
 
 ### 9. Other report formats
 
-Next to the Excel workbooks, a report can be written as JSON or Markdown, or in a format of your own.
+Next to the Excel workbooks, a report can be written as JSON, as Markdown (the workbooks' tables, or a short summary),
+or in a format of your own.
 
 **For every report:**
 
 ```properties
-deltabook.report.formats=excel,json,markdown   # what writeTo(...) writes; default: excel
+deltabook.report.formats=excel,markdown   # what writeTo(...) writes; default: excel
 ```
 
 **For one call:**
@@ -496,13 +607,57 @@ deltabook.report.formats=excel,json,markdown   # what writeTo(...) writes; defau
 report.writeTo(dir, "books", EntityFilter.ALL, "markdown");
 ```
 
+`books-added.md`, `books-updated.md` and `books-removed.md`: a file per workbook, a table per sheet. E.g.
+`books-updated.md`, for the report of the [quick start](#quick-start):
+
+~~~markdown
+# book-import: updated
+
+## contents
+
+| sheet | entity | entries |
+|---|---|---|
+| Book | Book | 1 |
+
+## Book
+
+| row | id | title |
+|---|---|---|
+| old | 2 | **Taming Apache OpenWebBeans** |
+| new | 2 | **Taming Apache OpenWebBeans (2nd ed.)** |
+~~~
+
+**A short summary, e.g. for a chat or a pull request:**
+
+```java
+report.writeTo(dir, "books", EntityFilter.ALL, "summary");
+```
+
+`books.md`:
+
+~~~markdown
+# book-import
+
+committed · 1 added, 1 updated, 1 removed · 0 errors
+
+```text
+Book: 1 added, 1 updated, 1 removed
+  + 3: id=3, title=Apache Tomcat for Busy People
+  ~ 2: title Taming Apache OpenWebBeans -> Taming Apache OpenWebBeans (2nd ed.)
+  - 4: id=4, title=Apache Click by Example
+```
+~~~
+
 | Format | Files | Content |
 |---|---|---|
 | `excel` | `<base>-added.xlsx`, `-updated`, `-removed`, `-errors` | the [workbooks](#reports) |
 | `json` | `<base>.json` | name, outcome, full; per entity its columns and its added, updated and removed entries; the errors |
-| `markdown` | `<base>.md` | a heading, a summary line, the diff as text and a table of the errors, e.g. for a chat |
+| `markdown` | `<base>-added.md`, `-updated`, `-removed`, `-errors` | the workbooks as Markdown: a table per sheet, the changed cells in bold, column tags as a first row in italics |
+| `summary` | `<base>.md` | a heading, a summary line, the diff as text and a table of the errors, e.g. for a chat |
 
 Each format writes only when the report has something to report. JSON needs a JSON-P implementation at runtime.
+Without CDI, `MarkdownReports.render(name, diff, errors, tags)` gives the Markdown texts, like `ExcelReports` the
+workbooks.
 
 **A format of your own:**
 
@@ -775,7 +930,7 @@ otherwise from system properties. Read on every use, so changes take effect.
 | `deltabook.snapshot.directory` | `java.io.tmpdir` | the file store's directory (one subdirectory per snapshot) |
 | `deltabook.snapshot.chunk-rows` | `10000` | the file store's entries per sorted chunk |
 | `deltabook.validate` | `true` | `false` turns the [startup check](#startup-check) off |
-| `deltabook.report.formats` | `excel` | the [formats](#9-other-report-formats) `ChangeReport.writeTo(...)` writes: `excel`, `json`, `markdown`, or a custom renderer's `name()` |
+| `deltabook.report.formats` | `excel` | the [formats](#9-other-report-formats) `ChangeReport.writeTo(...)` writes: `excel`, `json`, `markdown`, `summary`, or a custom renderer's `name()` |
 
 A custom store reads its own entries from the `StoreSettings` it gets.
 
@@ -867,7 +1022,7 @@ context for a request-scoped one.
 | `deltabook-api` | `@Reported`, `@ReportKey`, `ReportConverter`, `DefaultReportConverter` | none |
 | `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
-| `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`) and the `excel`, `json` and `markdown` formats | core, excel; JSON-P API (provided) |
+| `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`), `MarkdownReports`, and the `excel`, `json`, `markdown` and `summary` formats | core, excel; JSON-P API (provided) |
 | `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
 | `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
