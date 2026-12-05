@@ -62,7 +62,7 @@
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
         </dependency>
-        <!-- MicroProfile Config (SmallRye) and JSON-P (Parsson): the configuration and the file store -->
+        <!-- MicroProfile Config (SmallRye) and JSON-P (Apache Johnzon): the configuration and the file store -->
         <dependency>
             <groupId>org.eclipse.microprofile.config</groupId>
             <artifactId>microprofile-config-api</artifactId>
@@ -76,8 +76,8 @@
             <artifactId>jakarta.json-api</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.eclipse.parsson</groupId>
-            <artifactId>parsson</artifactId>
+            <groupId>org.apache.johnzon</groupId>
+            <artifactId>johnzon-core</artifactId>
         </dependency>
         <!-- JTA: the Geronimo transaction manager (TransactionManager, UserTransaction, TransactionSynchronizationRegistry) -->
         <dependency>

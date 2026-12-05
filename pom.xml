@@ -76,7 +76,7 @@
         <poi.version>5.5.1</poi.version>
         <h2.version>2.4.240</h2.version>
         <!-- implementations of JSON-P and MicroProfile Config for the tests -->
-        <parsson.version>1.1.9</parsson.version>
+        <johnzon.version>2.0.2</johnzon.version>
         <smallrye-config.version>3.17.2</smallrye-config.version>
         <!-- the JTA transaction manager of the tests (Jakarta namespace) -->
         <geronimo-transaction.version>4.0.0</geronimo-transaction.version>
@@ -195,9 +195,9 @@
                 <version>${microprofile-config.version}</version>
             </dependency>
             <dependency>
-                <groupId>org.eclipse.parsson</groupId>
-                <artifactId>parsson</artifactId>
-                <version>${parsson.version}</version>
+                <groupId>org.apache.johnzon</groupId>
+                <artifactId>johnzon-core</artifactId>
+                <version>${johnzon.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.smallrye.config</groupId>

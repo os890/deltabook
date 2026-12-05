@@ -40,15 +40,15 @@
             <groupId>org.os890.deltabook</groupId>
             <artifactId>deltabook-render</artifactId>
         </dependency>
-        <!-- an implementation is needed at runtime (e.g. Parsson; application servers include one) -->
+        <!-- an implementation is needed at runtime (e.g. Apache Johnzon; application servers include one) -->
         <dependency>
             <groupId>jakarta.json</groupId>
             <artifactId>jakarta.json-api</artifactId>
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>org.eclipse.parsson</groupId>
-            <artifactId>parsson</artifactId>
+            <groupId>org.apache.johnzon</groupId>
+            <artifactId>johnzon-core</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

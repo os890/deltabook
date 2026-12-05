@@ -732,7 +732,7 @@ deltabook.snapshot.chunk-rows=10000                # entries per sorted chunk
 - The diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
   of two whole snapshots in memory.
 - The files are deleted right after the diff, after a rollback, and after a failure.
-- It needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
+- It needs a JSON-P implementation at runtime (e.g. Apache Johnzon; application servers include one).
 
 **A store of your own, e.g. in a database:**
 
@@ -1053,7 +1053,7 @@ context for a request-scoped one.
 | `deltabook-markdown` | the formats `markdown` and `summary`: `MarkdownReports`, `MarkdownRenderer`, `SummaryRenderer` | core, render |
 | `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
-| `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
+| `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Apache Johnzon | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
 | `deltabook-docs` | checks the listings of this README with the project's Checkstyle rules | not published |
@@ -1076,7 +1076,7 @@ The build checks, in the `validate` phase, so before anything is compiled:
   `.mvn/jvm.config` is excluded, because it has no comment syntax.
 - **Checkstyle** (`checkstyle/checkstyle.xml`): the license header of every Java file, the code style (4 spaces,
   120 columns, imports, braces, naming), and the spec-APIs-only rule. The library modules must not import Hibernate,
-  Weld, OpenWebBeans, Parsson or SmallRye classes; the tests and the demo may (`checkstyle/suppressions.xml`).
+  Weld, OpenWebBeans, Johnzon or SmallRye classes; the tests and the demo may (`checkstyle/suppressions.xml`).
 - **The README's listings** (`deltabook-docs`, a test): every Java listing passes the same Checkstyle rules, checked as
   a file, a class body or a method body. Every listing fits 120 columns, with no tabs and no trailing whitespace.
 

@@ -53,7 +53,7 @@
         <module name="UnusedImports"/>
         <module name="IllegalImport">
             <property name="illegalPkgs"
-                      value="sun, org.hibernate, org.jboss.weld, org.apache.webbeans, org.eclipse.parsson, io.smallrye"/>
+                      value="sun, org.hibernate, org.jboss.weld, org.apache.webbeans, org.apache.johnzon, io.smallrye"/>
         </module>
 
         <!-- blocks -->
