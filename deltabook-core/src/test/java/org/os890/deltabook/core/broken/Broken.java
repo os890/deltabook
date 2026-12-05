@@ -66,6 +66,7 @@ public class Broken {
     @CollectionTable(name = "broken_code")
     Set<String> codes = new HashSet<>();
 
+    @Reported
     @Embedded
     BrokenPlace place;
 }

@@ -21,7 +21,6 @@ import jakarta.persistence.AccessType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
-import org.os890.deltabook.api.NotReported;
 import org.os890.deltabook.api.Reported;
 
 /** Property access: the attributes are read by their getters. */
@@ -52,6 +51,7 @@ public class Holiday {
         this.day = day;
     }
 
+    @Reported
     public String getTitle() {
         return title;
     }
@@ -60,8 +60,7 @@ public class Holiday {
         this.title = title;
     }
 
-    @NotReported
-    public String getRemark() {
+    public String getRemark() { // not a column
         return remark;
     }
 

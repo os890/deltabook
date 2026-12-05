@@ -36,6 +36,7 @@ public class Genre {
     @Column(unique = true, nullable = false)
     String code;
 
+    @Reported
     String name;
 
     @Version

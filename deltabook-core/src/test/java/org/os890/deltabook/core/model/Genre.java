@@ -35,6 +35,7 @@ public class Genre {
     @ReportKey
     String code;
 
+    @Reported
     String name;
 
     @Version

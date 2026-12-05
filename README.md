@@ -31,15 +31,16 @@ handed in.
   1. [The changes of a business flow](#1-the-changes-of-a-business-flow)
   2. [Business errors and rollbacks](#2-business-errors-and-rollbacks)
   3. [Shaping the report](#3-shaping-the-report)
-  4. [Reading less](#4-reading-less)
-  5. [Several reports from one capture](#5-several-reports-from-one-capture)
-  6. [A full report (inventory)](#6-a-full-report-inventory)
-  7. [Comparing with a saved snapshot](#7-comparing-with-a-saved-snapshot)
-  8. [Other report formats](#8-other-report-formats)
-  9. [Large data: the file store or your own store](#9-large-data-the-file-store-or-your-own-store)
-  10. [Testing business flows](#10-testing-business-flows)
-  11. [Without CDI](#11-without-cdi)
-  12. [Resource-local or JTA](#12-resource-local-or-jta)
+  4. [Context from other entities (groups)](#4-context-from-other-entities-groups)
+  5. [Reading less](#5-reading-less)
+  6. [Several reports from one capture](#6-several-reports-from-one-capture)
+  7. [A full report (inventory)](#7-a-full-report-inventory)
+  8. [Comparing with a saved snapshot](#8-comparing-with-a-saved-snapshot)
+  9. [Other report formats](#9-other-report-formats)
+  10. [Large data: the file store or your own store](#10-large-data-the-file-store-or-your-own-store)
+  11. [Testing business flows](#11-testing-business-flows)
+  12. [Without CDI](#12-without-cdi)
+  13. [Resource-local or JTA](#13-resource-local-or-jta)
 - [Reference](#reference): report layout, converters, configuration, storage SPI, startup check, how it works, notes
   and limits, modules, build and demo
 
@@ -60,7 +61,7 @@ handed in.
 @Reported
 public class Book {
     @Id Long id;
-    String title;
+    @Reported String title;
 }
 ```
 
@@ -88,7 +89,7 @@ void write(@Observes ChangeReport report) {
 That's all with JTA, i.e. `@Transactional` in an application server: the report follows the transaction by itself.
 The `@Default EntityManager` bean must be the business flow's own, e.g. `@Produces @PersistenceContext EntityManager
 em;`. In CDI SE with a resource-local transaction, the application also signals the commit; see
-[use case 12](#12-resource-local-or-jta).
+[use case 13](#13-resource-local-or-jta).
 
 ## Use cases
 
@@ -145,13 +146,25 @@ try (ChangeCapture capture = reporting.capture("book-import")) {
 
 ### 3. Shaping the report
 
-Without any annotation but the entity's `@Reported`, the report has one sheet per entity and one column per basic
-attribute, in declaration order:
-- **Embedded values** are flattened (`validity.from`, `validity.to`).
-- **To-one references** show the referenced entry's key.
-- **`@Version`** attributes and collections are no columns.
-- **Subclasses** without their own `@Reported` are part of their superclass's table; with their own, they have a
-  table of their own.
+Only what carries `@Reported` is in the report: the entity class (a sheet), and every attribute that is a column. The
+key (the `@Id`, or the `@ReportKey` attributes) is always a column.
+
+**The columns of a sheet:**
+
+```java
+@Entity
+@Reported
+public class Product {
+    @Id Long id;                   // the key: always a column
+    @Reported String name;         // a column
+    Instant lastImported;          // no @Reported: no column
+}
+```
+
+- **Columns:** basic attributes, embedded values (flattened into all their attributes: `validity.from`,
+  `validity.to`), to-one references (the referenced entry's key) and collections (see below), in declaration order.
+- **Subclasses:** a subclass without its own `@Reported` is part of its superclass's table; with its own, it has a
+  table of its own.
 
 Each variant below changes one thing; combine them as needed.
 
@@ -163,7 +176,7 @@ Each variant below changes one thing; combine them as needed.
 public class Product {
     @Id @GeneratedValue Long id;   // no column: the entity has a @ReportKey
     @ReportKey String sku;         // the key in the reports
-    String name;
+    @Reported String name;
 }
 ```
 
@@ -191,13 +204,6 @@ BigDecimal price;
 - A [converter](#converters) decides the text, and with it what counts as equal; [`nullText`](#null-text) is the
   text of `null` (`-` by default).
 
-**Leaving an attribute out:**
-
-```java
-@NotReported
-Instant lastImported;   // would make every entry "updated"
-```
-
 **A collection as a column:**
 
 ```java
@@ -206,8 +212,7 @@ Instant lastImported;   // would make every entry "updated"
 Set<String> tags;       // one column: [a, b]
 ```
 
-- **Where:** `@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter. Without it a
-  collection is no column.
+- **Where:** `@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter.
 - **Order:** the elements are sorted, so the order a database returns doesn't count as a change. A `List` with
   `@OrderColumn` keeps its order, so reordering it is a change. `[]` when empty.
 - **Element texts:** basic elements use the attribute's converter (checked against the element type), else the
@@ -218,7 +223,140 @@ Set<String> tags;       // one column: [a, b]
 **A second header row:** an optional `ColumnTags` bean adds one to the diff reports, e.g. the column names of an
 import format.
 
-### 4. Reading less
+### 4. Context from other entities (groups)
+
+A sheet can show columns of other entities, so the readers of a report see each entry in its context, e.g. the
+genre's name next to every book. Every reported entity has a **group**. An attribute adds itself to the sheet of
+another group, and a relationship with `follow = true` is **followed** for a group's sheet to reach it.
+
+**The genre's name in the books' sheet:**
+
+```java
+@Entity
+@Reported                                // the group: Book.class
+public class Book {
+    @Id Long id;
+    @Reported String title;
+
+    @Reported(follow = true)             // followed for its own sheet, no column itself
+    @ManyToOne Genre genre;
+}
+```
+
+```java
+@Entity
+@Reported
+public class Genre {
+    @Id @GeneratedValue Long id;
+    @ReportKey String code;
+
+    @Reported                            // a column of the genres' sheet
+    @Reported(group = Book.class)        // and of the books' sheet
+    String name;
+}
+```
+
+The books' sheet has the columns `id`, `title` and `name`.
+
+**The relationship as a column too:**
+
+```java
+@Reported                                // the column "genre": the genre's key
+@Reported(follow = true)                 // followed for its own sheet
+@ManyToOne Genre genre;
+```
+
+**Group markers, so that the genre doesn't need the book class:**
+
+```java
+public interface Catalog {               // e.g. in a module both entities see
+    interface Books {}
+    interface Genres {}
+}
+```
+
+```java
+@Entity
+@Reported(group = Catalog.Books.class)
+public class Book {
+    @Id Long id;
+
+    @Reported(follow = true)
+    @ManyToOne Genre genre;
+}
+```
+
+**A prefix, for names that several entities add:**
+
+```java
+@ReportKey
+@Reported(group = Catalog.Books.class, addPrefix = true)   // "Genre.code" in the books' sheet
+String code;
+```
+
+**Further along, the shelf's label in the books' sheet (book → genre → shelf),** in `Genre`:
+
+```java
+@Reported(follow = true, group = Catalog.Books.class)   // followed for the books' sheet, not for its own
+@ManyToOne Shelf shelf;
+```
+
+and in `Shelf`:
+
+```java
+@Reported(group = Catalog.Books.class)
+String label;
+```
+
+**A column per path, e.g. for a person who is a book's author and its publisher:**
+
+```java
+@Reported(group = Catalog.Books.class, useAsMultiColumn = true)   // Person[author].name, Person[publisher].name
+String name;
+```
+
+**The titles of a genre's books in the genres' sheet (to-many),** in `Genre`:
+
+```java
+@Reported(follow = true)
+@OneToMany(mappedBy = "genre")
+Set<Book> books;                         // followed for its own sheet
+```
+
+and in `Book`:
+
+```java
+@Reported
+@Reported(group = Catalog.Genres.class)  // the genres' sheet: title [Dune, Emma]
+String title;
+```
+
+- **Groups:** `@Reported(group = …)` on the class, a marker class or interface unique among the reported entities;
+  without it, the entity class itself.
+- **Adding:** `@Reported(group = X.class)` on an attribute adds it to the sheet of the group `X`, usually next to one
+  `@Reported` without a group for its own sheet. Name, converter and null text come from the annotation without a
+  group unless it sets its own; its `order` orders it among the columns its entity adds to that sheet.
+- **Following:** `@Reported(follow = true)` follows a relationship for the sheet of the annotation's group, like
+  every attribute-level `@Reported` by default its own entity's. On the sheet's own entity `follow = true` is enough;
+  further along a path, a relationship is followed only with `follow = true` and the sheet's group. One annotation per
+  group, for several sheets. It only follows: the relationship is a column only with another `@Reported`.
+- **Paths:** only in the attribute's direction; for the other way, map the inverse side, e.g. `@OneToMany(mappedBy =
+  …)`. A path may pass several relationships and entities that aren't reported themselves, but no entity twice.
+- **Names:** the attribute's name; with `addPrefix` the entity's JPA name first (`Genre.code`).
+- **Several paths to one entity:** its columns are added once, along the shortest path; of paths of equal length,
+  along the first relationship in declaration order. Limit a relationship's `follow` to steer which path counts, or
+  use `useAsMultiColumn` (above) for a column per path.
+- **Values:** along to-one relationships one value. Along a to-many relationship each column lists the texts of every
+  reached entry, `[Dune, Emma]`, in the order of their keys, so the columns of one entity line up.
+- **Position:** after the sheet's own columns, by the position of their entity's sheet (entities without a sheet
+  last), then by path.
+- **In the diff:** an added column is part of the entry, so renaming a genre also shows its books as updated.
+- **Fails at startup:** an unknown or duplicate group, an added attribute no followed path reaches, `follow = true` on
+  an attribute that is no relationship, that sets more than the group, or without a group on an entity without a
+  sheet; `addPrefix` or `useAsMultiColumn` without a group, an attribute added to its own entity's sheet, a collection
+  added along a to-many relationship, and two columns of the same name in a sheet.
+
+### 5. Reading less
 
 A `SnapshotFilter` restricts what both snapshots of a capture read.
 
@@ -245,7 +383,7 @@ Other filters, passed the same way:
   Prefer a query restriction for large tables.
 - **Range changes:** an entry that leaves or enters the filter's range during the flow shows up as removed or added.
 
-### 5. Several reports from one capture
+### 6. Several reports from one capture
 
 An `EntityFilter` narrows a diff to entities, referenced by their classes rather than by names.
 
@@ -268,7 +406,7 @@ void write(@Observes ChangeReport report) {
 - **Difference to `SnapshotFilter`:** a `SnapshotFilter` decides what a snapshot reads; an `EntityFilter` decides what
   a diff of two snapshots contains.
 
-### 6. A full report (inventory)
+### 7. A full report (inventory)
 
 The same reports compared with an empty "before": everything in the database is added. Use it as an inventory, a
 baseline, or the first report of a new installation.
@@ -297,12 +435,12 @@ reporting.writeFullReport("inventory", dir, EntityFilter.ALL);
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
 - **Streaming:** `writeFullReport` builds no diff in memory. With the
-  [file store](#9-large-data-the-file-store-or-your-own-store), or any store that keeps its rows outside the heap,
+  [file store](#10-large-data-the-file-store-or-your-own-store), or any store that keeps its rows outside the heap,
   memory stays at about one chunk. Tables the `EntityFilter` excludes are not read at all.
 - **Another `EntityManager`** than the `@Default` one: `fullReport(em, name, filter)` and `writeFullReport(em, name,
   dir, filter, entities)`.
 
-### 7. Comparing with a saved snapshot
+### 8. Comparing with a saved snapshot
 
 Save a snapshot to one file and compare it later with the database, or compare two saved snapshots, e.g. of two
 months or two environments.
@@ -342,7 +480,7 @@ SnapshotDiff diff = SnapshotDiff.of(Snapshots.load(file), Snapshots.take(entityM
 - **Changed entities:** if an entity's columns changed since saving, comparing fails and names both column lists.
 - **Returned, not fired**, like the full report. The outcome is `COMMITTED` and there are no errors.
 
-### 8. Other report formats
+### 9. Other report formats
 
 Next to the Excel workbooks, a report can be written as JSON or Markdown, or in a format of your own.
 
@@ -396,7 +534,7 @@ public class TextRenderer implements ReportRenderer {
 Register it through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.render.ReportRenderer`) or as a CDI
 bean, which wins over a `ServiceLoader` renderer of the same name.
 
-### 9. Large data: the file store or your own store
+### 10. Large data: the file store or your own store
 
 By default both snapshots are kept in memory as text. For large tables, choose another store with one configuration
 entry (MicroProfile Config, or a system property).
@@ -440,7 +578,7 @@ bean of type `SnapshotStore`, which can get resources injected. The contract is 
 [reference](#storage-spi); the tests have a complete `JdbcSnapshotStore`, which keeps the rows in a database table and
 only the sorted keys in memory.
 
-### 10. Testing business flows
+### 11. Testing business flows
 
 `deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
 `Assertions`, so one static import serves both.
@@ -479,7 +617,7 @@ assertThat(inventory).isFull().diff().hasCounts("Book", 3, 0, 0);
 - Keys are given as their text, with key parts joined by `|`.
 - More: `hasKinds(ADDED, UPDATED, REMOVED)`, `hasCounts`, `added(key)`, `removed(key)` and the row assertions.
 
-### 11. Without CDI
+### 12. Without CDI
 
 `deltabook-core` and `deltabook-excel` work on their own, with any JPA provider.
 
@@ -502,7 +640,7 @@ Map<ReportKind, byte[]> workbooks = ExcelReports.render(diff, List.of(), null); 
 - **Another store:** `Snapshots.take(entityManager, model, filter, store, settings)`, e.g. with
   `SnapshotStores.chosen(StoreSettings.systemProperties(), List.of())`. Close such a snapshot to release its data.
 
-### 12. Resource-local or JTA
+### 13. Resource-local or JTA
 
 deltabook takes the transaction type from the persistence unit (`EntityManagerFactory.getTransactionType()`).
 
@@ -637,7 +775,7 @@ otherwise from system properties. Read on every use, so changes take effect.
 | `deltabook.snapshot.directory` | `java.io.tmpdir` | the file store's directory (one subdirectory per snapshot) |
 | `deltabook.snapshot.chunk-rows` | `10000` | the file store's entries per sorted chunk |
 | `deltabook.validate` | `true` | `false` turns the [startup check](#startup-check) off |
-| `deltabook.report.formats` | `excel` | the [formats](#8-other-report-formats) `ChangeReport.writeTo(...)` writes: `excel`, `json`, `markdown`, or a custom renderer's `name()` |
+| `deltabook.report.formats` | `excel` | the [formats](#9-other-report-formats) `ChangeReport.writeTo(...)` writes: `excel`, `json`, `markdown`, or a custom renderer's `name()` |
 
 A custom store reads its own entries from the `StoreSettings` it gets.
 
@@ -672,8 +810,10 @@ context for a request-scoped one.
 ### How it works
 
 - **Snapshot model** (`SnapshotModel.of(metamodel)`, built once per persistence unit from the JPA metamodel): it
-  covers every entity with a class-level `@Reported`. Supported attributes are basic attributes, embedded values,
-  to-one references, `@IdClass` and `@EmbeddedId` keys, and both field and property access.
+  covers every entity with a class-level `@Reported`, and the attributes with `@Reported`. Supported attributes are
+  basic attributes, embedded values, to-one references, collections, `@IdClass` and `@EmbeddedId` keys, and both
+  field and property access. The columns other entities add to a sheet come from walking the relationships that
+  follow its group, once, when the model is built.
 - **Snapshots** (`Snapshots.take`, JPA API only):
   - Inside a transaction, the caller's `EntityManager` is flushed first, so the snapshot sees the transaction's
     uncommitted state.
@@ -702,9 +842,12 @@ context for a request-scoped one.
   store it keeps them as text in memory, twice. For large tables, use query restrictions and/or the file store. The
   diff itself always stays in memory.
 - Bulk `UPDATE`/`DELETE` statements are visible, because the snapshot reads the database state.
-- **Collections** are read by one more query per collection, with the same query restrictions. Their texts per
-  entry are kept in memory while a table is read, also with the file store. A text longer than an Excel cell holds
-  (32,767 characters) is cut, ending with `…`.
+- **Collections** are read by one more query per collection, with the same query restrictions; so is every column
+  added along a to-many relationship. Their texts per entry are kept in memory while a table is read, also with the
+  file store. A text longer than an Excel cell holds (32,767 characters) is cut, ending with `…`.
+- **Groups:** columns added along to-one relationships are read by the table's query through left joins. A path
+  visits no entity twice, so an entity can't add columns to its own sheet, e.g. a manager's name next to each
+  employee.
 - The reports are produced after the commit, so a failure while writing them can't roll the data back.
 - With `-Xlint:try`, javac warns about a try-with-resources capture that the block never references. Use
   `@SuppressWarnings("try")` or reference the capture, e.g. for `addError`.
@@ -721,7 +864,7 @@ context for a request-scoped one.
 
 | Module | Contents | Dependencies |
 |---|---|---|
-| `deltabook-api` | `@Reported`, `@ReportKey`, `@NotReported`, `ReportConverter`, `DefaultReportConverter` | none |
+| `deltabook-api` | `@Reported`, `@ReportKey`, `ReportConverter`, `DefaultReportConverter` | none |
 | `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
 | `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`) and the `excel`, `json` and `markdown` formats | core, excel; JSON-P API (provided) |

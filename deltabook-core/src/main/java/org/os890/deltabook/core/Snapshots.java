@@ -179,7 +179,8 @@ public final class Snapshots {
 
     /**
      * The texts of a collection per owner key ({@code [a, b]}): its own query of the owners' key values and the
-     * elements' values, the elements sorted, or in list order for a list with an {@code @OrderColumn}.
+     * elements' values; the elements sorted by their texts, or by their order keys (each order key once), or in list
+     * order for a list with an {@code @OrderColumn}.
      */
     private static <E> Map<Key, String> collection(
             EntityManager entityManager,
@@ -187,7 +188,7 @@ public final class Snapshots {
             SnapshotModel.CollectionModel collection,
             List<SnapshotFilter.Restriction<?>> restrictions) {
         Plan plan = Plan.of(table, collection);
-        Map<Key, List<Map.Entry<Integer, String>>> elements = new HashMap<>();
+        Map<Key, List<Element>> elements = new HashMap<>();
         try (Stream<Tuple> tuples = query(entityManager, table, restrictions, plan).getResultStream()) {
             Iterator<Tuple> iterator = tuples.iterator();
             while (iterator.hasNext()) {
@@ -196,21 +197,32 @@ public final class Snapshots {
                 for (int column = 0; column < table.keyColumns(); column++) {
                     key.add(table.columns().get(column).text().apply(plan.values(column, selected)));
                 }
-                String text = collection.text().apply(plan.values(table.keyColumns(), selected));
+                Object[] values = plan.values(table.keyColumns(), selected);
+                String text = collection.text().apply(values);
                 int index = plan.indexIndex >= 0 ? ((Number) selected[plan.indexIndex]).intValue() : 0;
-                elements.computeIfAbsent(Key.of(key), ignored -> new ArrayList<>()).add(Map.entry(index, text));
+                Key order = collection.order() == null ? Key.of(text) : collection.order().apply(values);
+                elements.computeIfAbsent(Key.of(key), ignored -> new ArrayList<>())
+                        .add(new Element(index, order, text));
             }
         }
-        Comparator<Map.Entry<Integer, String>> order = collection.indexed()
-                ? Map.Entry.comparingByKey()
-                : Comparator.comparing(entry -> Key.of(entry.getValue()));
+        Comparator<Element> order = collection.indexed()
+                ? Comparator.comparingInt(Element::index)
+                : Comparator.comparing(Element::order);
         Map<Key, String> texts = new HashMap<>();
-        elements.forEach((key, entries) -> texts.put(key, entries.stream()
-                .sorted(order)
-                .map(Map.Entry::getValue)
-                .collect(Collectors.joining(", ", "[", "]"))));
+        elements.forEach((key, entries) -> {
+            Stream<Element> sorted = entries.stream().sorted(order);
+            if (collection.order() != null) {
+                Map<Key, Element> once = new LinkedHashMap<>();
+                sorted.forEach(element -> once.putIfAbsent(element.order(), element));
+                sorted = once.values().stream();
+            }
+            texts.put(key, sorted.map(Element::text).collect(Collectors.joining(", ", "[", "]")));
+        });
         return texts;
     }
+
+    /** An element of a collection: its list index (0 if not indexed), its order key and its text. */
+    private record Element(int index, Key order, String text) {}
 
     /**
      * What a query selects and where each column finds its values: the selections from the root ({@code e}) and,
@@ -329,8 +341,14 @@ public final class Snapshots {
         }
         From<?, ?> element = null;
         if (plan.collection != null) {
-            String attribute = plan.collection.attribute();
-            element = plan.collection.indexed() ? root.joinList(attribute) : root.join(attribute);
+            element = root;
+            for (SnapshotModel.Join join : plan.collection.path()) {
+                if (plan.collection.indexed()) {
+                    element = element.joinList(join.attribute());
+                } else {
+                    element = element.join(join.attribute(), join.plural() ? JoinType.INNER : JoinType.LEFT);
+                }
+            }
             for (SnapshotModel.Selection selection : plan.elementSelections) {
                 selections.add(path(element, "element", selection, joins));
             }
@@ -386,7 +404,15 @@ public final class Snapshots {
         Map<String, String> aliases = new LinkedHashMap<>();
         StringBuilder joins = new StringBuilder();
         if (plan.collection != null) {
-            joins.append(" join e.").append(plan.collection.attribute()).append(' ').append(ELEMENT);
+            String parent = "e";
+            List<SnapshotModel.Join> path = plan.collection.path();
+            for (int i = 0; i < path.size(); i++) {
+                SnapshotModel.Join join = path.get(i);
+                String alias = i == path.size() - 1 ? ELEMENT : ELEMENT + (i + 1);
+                joins.append(join.plural() ? " join " : " left join ")
+                        .append(parent).append('.').append(join.attribute()).append(' ').append(alias);
+                parent = alias;
+            }
         }
         List<String> selections = new ArrayList<>();
         for (SnapshotModel.Selection selection : plan.selections) {

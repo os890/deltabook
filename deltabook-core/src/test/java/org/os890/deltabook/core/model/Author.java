@@ -37,6 +37,7 @@ public class Author {
     @Id
     Long id;
 
+    @Reported
     String name;
 
     @Reported

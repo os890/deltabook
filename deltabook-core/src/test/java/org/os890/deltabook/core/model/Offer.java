@@ -35,6 +35,7 @@ public class Offer {
     @Id
     Long id;
 
+    @Reported
     String title;
 
     @Reported(converter = Money.class, nullText = "no price")

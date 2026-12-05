@@ -41,6 +41,7 @@ public class Assignment {
     @ManyToOne(fetch = FetchType.LAZY)
     Genre genre;
 
+    @Reported
     int weight;
 
     protected Assignment() {}

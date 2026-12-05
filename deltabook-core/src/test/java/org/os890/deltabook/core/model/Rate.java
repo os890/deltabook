@@ -35,6 +35,7 @@ public class Rate {
     @Id
     LocalDate day;
 
+    @Reported
     BigDecimal value;
 
     protected Rate() {}

@@ -25,7 +25,6 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 
-import org.os890.deltabook.api.NotReported;
 import org.os890.deltabook.api.Reported;
 
 /** Key: the assigned {@code @Id}; an embedded validity, a lazy reference and a technical timestamp. */
@@ -36,21 +35,25 @@ public class Book {
     @Id
     Long id;
 
+    @Reported
     String name;
 
+    @Reported
     BigDecimal price;
 
+    @Reported
     @Embedded
     Validity validity;
 
+    @Reported
     @ManyToOne(fetch = FetchType.LAZY)
     Genre genre;
 
+    @Reported
     @Enumerated(EnumType.STRING)
     Status status = Status.DRAFT;
 
-    @NotReported
-    Instant touched;
+    Instant touched; // not a column
 
     protected Book() {}
 

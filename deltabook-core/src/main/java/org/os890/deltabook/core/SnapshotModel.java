@@ -15,7 +15,6 @@
  */
 package org.os890.deltabook.core;
 
-import java.lang.annotation.Annotation;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
@@ -24,11 +23,14 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -36,8 +38,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import jakarta.persistence.OneToOne;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.Attribute.PersistentAttributeType;
@@ -48,9 +50,9 @@ import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
 import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
+import jakarta.persistence.metamodel.Type.PersistenceType;
 
 import org.os890.deltabook.api.DefaultReportConverter;
-import org.os890.deltabook.api.NotReported;
 import org.os890.deltabook.api.ReportConverter;
 import org.os890.deltabook.api.ReportKey;
 import org.os890.deltabook.api.Reported;
@@ -61,16 +63,29 @@ import org.os890.deltabook.api.Reported;
  *
  * <ul>
  *   <li>The tables: the metamodel's entities with a class-level {@link Reported}, ordered by {@link Reported#order()},
- *       then by name; a table's name is {@link Reported#name()} or the JPA entity name.
+ *       then by name; a table's name is {@link Reported#name()} or the JPA entity name, its group {@link
+ *       Reported#group()} or the entity class.
  *   <li>The key columns: the attributes with {@link ReportKey}, otherwise the {@code @Id} (an {@code @EmbeddedId} or
  *       {@code @IdClass} gives several key columns).
- *   <li>The column order: within the key columns and within the others, the attributes with {@code @Reported(order)}
- *       first, ascending, then the others in declaration order (super classes first); scoped to the entity class
- *       (and, for an embedded value, to its embeddable). A column's name is {@code @Reported(name)} or the attribute's.
- *   <li>The other columns: the singular persistent attributes, but {@code @Version} attributes, attributes with {@link
- *       NotReported}, the inverse side of a one-to-one and, when the entity has a {@link ReportKey}, its {@code @Id}.
- *       An embedded value is flattened ({@code embedded.attribute}); a to-one reference is the referenced entry's key
- *       (its key parts joined by {@code |}, read through a left join).
+ *   <li>The own columns: the attributes with a {@link Reported} without a group and without {@code follow = true}
+ *       (one with it only follows the relationship). An embedded value is flattened ({@code
+ *       embedded.attribute}, every attribute of the embeddable); a to-one reference is the referenced entry's key (its
+ *       key parts joined by {@code |}, read through a left join); a collection is its elements' texts ({@code [a,
+ *       b]}, read by a query of its own).
+ *   <li>The column order: within the key columns and within the own columns, the attributes with {@code
+ *       @Reported(order)} first, ascending, then the others in declaration order (super classes first); scoped to the
+ *       entity class (and, for an embedded value, to its embeddable). A column's name is {@code @Reported(name)} or the
+ *       attribute's.
+ *   <li>The added columns, after the own ones: the attributes of other entities with {@code @Reported(group = …)} of
+ *       the table's group, reached along relationships with {@code @Reported(follow = true)} for the group (on the
+ *       table's entity: without a group, too), in their direction, no entity twice. An entity's columns are added once,
+ *       along its preferred path (the shortest; of equal ones: the first relationship in declaration order); an
+ *       attribute with {@link Reported#useAsMultiColumn()} once per path. Each path is a block: an entity's blocks
+ *       together, the entities in the order of their tables (unreported entities last), then by preferred path; within
+ *       a block by {@code order}, then in declaration order. Along to-one relationships a column is one value; along a
+ *       to-many relationship each column is the texts of every reached entry, {@code [a, b]}, in the order of their
+ *       keys. A column's name is prefixed with the entity's JPA name with {@link Reported#addPrefix()}; a column per
+ *       path, with several paths, with the entities along its path.
  *   <li>A value: its text by the attribute's {@link ReportConverter} ({@code @Reported(converter = …)} on the
  *       attribute, else the entity's converter if it accepts the attribute's type, else {@link
  *       DefaultReportConverter}). An attribute with a converter of its own is one column, also a reference (the
@@ -137,6 +152,7 @@ public record SnapshotModel(List<Table<?>> tables) {
      * @param key whether the column is part of the key
      * @param selections the values the query selects for the column (relative to the column's entity)
      * @param text the column's text from the selected values, in selection order
+     * @param collection how a collection column is read (by a query of its own), or {@code null}
      */
     public record ColumnModel(
             String name,
@@ -156,10 +172,10 @@ public record SnapshotModel(List<Table<?>> tables) {
             this(name, key, selections, text, null);
         }
 
-        /** The same column, reached through the step. */
+        /** The same column, reached through the step (a to-one association or an embedded value). */
         ColumnModel under(Step step) {
             List<Selection> moved = selections.stream().map(selection -> selection.under(step)).toList();
-            return new ColumnModel(name, key, moved, text);
+            return new ColumnModel(name, key, moved, text, collection == null ? null : collection.under(step));
         }
 
         /** The same column, its text {@code nullText} when the guard (one more selection) is {@code null}. */
@@ -175,31 +191,64 @@ public record SnapshotModel(List<Table<?>> tables) {
         }
 
         ColumnModel named(String prefix) {
-            return new ColumnModel(prefix + "." + name, key, selections, text);
+            return renamed(prefix + "." + name);
+        }
+
+        ColumnModel renamed(String newName) {
+            return new ColumnModel(newName, key, selections, text, collection);
         }
 
         ColumnModel asKey() {
-            return new ColumnModel(name, true, selections, text);
+            return new ColumnModel(name, true, selections, text, collection);
         }
     }
 
     /**
-     * The collection of a column ({@code @Reported} on a collection attribute): read by a query of its own that joins
-     * the collection; the column's text is the elements' texts, {@code [a, b]}, sorted, or in list order for a list
-     * with an {@code @OrderColumn}.
+     * A join of a collection's query, from the table's entity towards the elements.
      *
-     * @param attribute the collection attribute
-     * @param indexed whether the elements keep the list's order
+     * @param attribute the attribute's name
+     * @param plural whether it is a collection (an inner join; a to-one association is left-joined)
+     */
+    public record Join(String attribute, boolean plural) {
+
+        public Join {
+            Objects.requireNonNull(attribute, "attribute");
+        }
+    }
+
+    /**
+     * How a collection column is read: by a query of its own that joins the path to the elements; the column's text is
+     * the elements' texts, {@code [a, b]}: sorted by their texts, by their order keys (dropping elements of the same
+     * order key), or in list order for a list with an {@code @OrderColumn}.
+     *
+     * @param path the joins from the table's entity to the elements (at least one collection)
+     * @param indexed whether the elements keep the list's order (a path of one list attribute)
      * @param elements the values the query selects per element (relative to the element)
      * @param text the element's text from its selected values
+     * @param order the element's order key from its selected values, or {@code null} to sort by the texts
      */
     public record CollectionModel(
-            String attribute, boolean indexed, List<Selection> elements, Function<Object[], String> text) {
+            List<Join> path,
+            boolean indexed,
+            List<Selection> elements,
+            Function<Object[], String> text,
+            Function<Object[], Key> order) {
 
         public CollectionModel {
-            Objects.requireNonNull(attribute, "attribute");
+            path = List.copyOf(path);
+            if (path.stream().noneMatch(Join::plural)) {
+                throw new IllegalArgumentException("a collection's path needs a collection: " + path);
+            }
             elements = List.copyOf(elements);
             Objects.requireNonNull(text, "text");
+        }
+
+        /** The same collection, reached through the to-one step. */
+        CollectionModel under(Step step) {
+            List<Join> joins = new ArrayList<>();
+            joins.add(new Join(step.attribute(), false));
+            joins.addAll(path);
+            return new CollectionModel(joins, false, elements, text, order);
         }
     }
 
@@ -242,7 +291,7 @@ public record SnapshotModel(List<Table<?>> tables) {
          */
         public boolean owns(Class<?> entryType) {
             Class<?> type = entryType;
-            while (type != null && !type.isAnnotationPresent(Reported.class)) {
+            while (type != null && type.getDeclaredAnnotationsByType(Reported.class).length == 0) {
                 type = type.getSuperclass();
             }
             return type == this.type;
@@ -259,7 +308,8 @@ public record SnapshotModel(List<Table<?>> tables) {
      *
      * @throws IllegalStateException with every problem: no key, an unsupported key attribute, a cycle of keys, two
      *     tables or two columns of the same name, a converter that does not accept its attribute's type or cannot be
-     *     created, two attributes of a class with the same order
+     *     created, two attributes of a class with the same order, an unknown or duplicate group, an added attribute
+     *     without a followed path, a misplaced {@code addPrefix} or {@code follow}
      */
     public static SnapshotModel of(Metamodel metamodel) {
         return new Builder(metamodel).build();
@@ -304,6 +354,77 @@ public record SnapshotModel(List<Table<?>> tables) {
      */
     private record Defaults(Converter converter, String nullText) {}
 
+    /**
+     * What one {@link Reported} of an attribute sets for its column(s).
+     *
+     * @param name the column's name
+     * @param converter the attribute's converter class, {@link DefaultReportConverter} for none
+     * @param nullText the attribute's null text, or {@code null} for the entity's
+     */
+    private record Spec(String name, Class<?> converter, String nullText) {
+
+        /**
+         * The settings of the annotation (may be {@code null}), the ones it leaves unset from the fallback (the
+         * attribute's annotation without a group, may be {@code null}).
+         */
+        static Spec of(Attribute<?, ?> attribute, Reported annotation, Reported fallback) {
+            String name = attribute.getName();
+            Class<?> converter = DefaultReportConverter.class;
+            String nullText = null;
+            for (Reported reported : Arrays.asList(fallback, annotation)) {
+                if (reported == null) {
+                    continue;
+                }
+                if (!reported.name().isBlank()) {
+                    name = reported.name();
+                }
+                if (reported.converter() != DefaultReportConverter.class) {
+                    converter = reported.converter();
+                }
+                if (!reported.nullText().equals(DefaultReportConverter.NULL)) {
+                    nullText = reported.nullText();
+                }
+            }
+            return new Spec(name, converter, nullText);
+        }
+    }
+
+    /**
+     * An attribute added to another entity's sheet.
+     *
+     * @param attribute the attribute
+     * @param annotation its {@link Reported} with the sheet's group
+     */
+    private record Contribution(Attribute<?, ?> attribute, Reported annotation) {}
+
+    /**
+     * An entity reached from a table along followed relationships, with the attributes it adds to the table's sheet.
+     *
+     * @param source the entity
+     * @param path the relationships from the table's entity to it
+     * @param ranks the position of each relationship among its entity's attributes (declaration order)
+     * @param contributions the attributes it adds
+     */
+    private record Reach(
+            EntityType<?> source, List<Attribute<?, ?>> path, List<Integer> ranks, List<Contribution> contributions) {
+
+        /** Shorter paths first, then by the declaration order of their relationships. */
+        static final Comparator<Reach> PREFERRED = Comparator.<Reach>comparingInt(reach -> reach.path().size())
+                .thenComparing(Reach::ranks, (left, right) -> {
+                    for (int i = 0; i < Math.min(left.size(), right.size()); i++) {
+                        int compared = Integer.compare(left.get(i), right.get(i));
+                        if (compared != 0) {
+                            return compared;
+                        }
+                    }
+                    return Integer.compare(left.size(), right.size());
+                });
+
+        boolean toOne() {
+            return path.stream().noneMatch(Attribute::isCollection);
+        }
+    }
+
     /** Derives the model; one per call of {@link #of}. */
     private static final class Builder {
 
@@ -319,19 +440,40 @@ public record SnapshotModel(List<Table<?>> tables) {
 
         private final Map<Class<?>, Converter> converters = new HashMap<>();
 
+        /** The reported entity of each group. */
+        private final Map<Class<?>, Class<?>> groups = new HashMap<>();
+
+        /** The position of each reported entity class. */
+        private final Map<Class<?>, Integer> positions = new HashMap<>();
+
+        /** The added attributes ({@code Entity.attribute → group}) not yet reached by a table of their group. */
+        private final Map<String, String> unreached = new LinkedHashMap<>();
+
         Builder(Metamodel metamodel) {
             this.metamodel = metamodel;
         }
 
         SnapshotModel build() {
             List<EntityType<?>> reported = metamodel.getEntities().stream()
-                    .filter(type -> type.getJavaType() != null
-                            && type.getJavaType().isAnnotationPresent(Reported.class))
+                    .filter(type -> type.getJavaType() != null && classAnnotation(type.getJavaType()) != null)
                     .sorted(Comparator.<EntityType<?>>comparingInt(type -> reported(type.getJavaType()).order())
                             .thenComparing(Builder::reportName))
                     .toList();
             List<Class<?>> reportedTypes =
                     reported.stream().<Class<?>>map(EntityType::getJavaType).toList();
+            for (EntityType<?> type : reported) {
+                checkClass(type);
+                positions.put(type.getJavaType(), positions.size());
+                Class<?> group = groupOf(type.getJavaType());
+                Class<?> other = groups.putIfAbsent(group, type.getJavaType());
+                if (other != null) {
+                    violations.add(type.getName() + ": the group " + group.getName() + " is already "
+                            + other.getSimpleName() + "'s");
+                }
+            }
+            for (ManagedType<?> type : metamodel.getManagedTypes()) {
+                checkAttributes(type);
+            }
             List<Table<?>> tables = new ArrayList<>();
             Set<String> names = new HashSet<>();
             for (EntityType<?> type : reported) {
@@ -343,11 +485,114 @@ public record SnapshotModel(List<Table<?>> tables) {
                     tables.add(table);
                 }
             }
+            unreached.forEach((attribute, group) -> violations.add(attribute + ": no path from the entity of the group "
+                    + group + " along relationships that follow it"));
             if (!violations.isEmpty()) {
                 throw new IllegalStateException(
                         "the reported entities are not supported:\n  " + String.join("\n  ", violations));
             }
             return new SnapshotModel(tables);
+        }
+
+        /** The class-level {@link Reported}: exactly one, without {@code addPrefix} and {@code follow}. */
+        private void checkClass(EntityType<?> type) {
+            Reported[] annotations = type.getJavaType().getDeclaredAnnotationsByType(Reported.class);
+            if (annotations.length > 1) {
+                violations.add(type.getName() + " has " + annotations.length + " class-level @Reported, at most one");
+            }
+            Reported reported = annotations[0];
+            if (reported.addPrefix() || reported.useAsMultiColumn() || reported.follow()) {
+                violations.add(type.getName()
+                        + ": addPrefix, useAsMultiColumn and follow are for attributes, not for the entity");
+            }
+        }
+
+        /**
+         * The attribute-level {@link Reported}s a managed type declares: at most one without a group and one per group;
+         * {@code addPrefix} only with a group, {@code follow} only on a relationship and with known groups; groups of
+         * reported entities, not the attribute's own; inside an embeddable neither of them. Registers the added
+         * attributes, which must be reached by a table.
+         */
+        private void checkAttributes(ManagedType<?> type) {
+            boolean embeddable = type.getPersistenceType() == PersistenceType.EMBEDDABLE;
+            String owner = type instanceof EntityType<?> entity ? entity.getName() : type.getJavaType().getSimpleName();
+            for (Attribute<?, ?> attribute : type.getDeclaredAttributes()) {
+                Reported[] annotations = annotations(attribute);
+                if (annotations.length == 0) {
+                    continue;
+                }
+                String where = owner + "." + attribute.getName();
+                Set<Class<?>> seen = new HashSet<>();
+                Set<Class<?>> followed = new HashSet<>();
+                for (Reported reported : annotations) {
+                    if (reported.follow() && !embeddable) {
+                        checkFollow(type, where, attribute, reported, followed);
+                        continue;
+                    }
+                    if (!seen.add(reported.group())) {
+                        violations.add(reported.group() == Void.class
+                                ? where + " has two @Reported without a group"
+                                : where + " has two @Reported with the group " + reported.group().getName());
+                    }
+                    if (embeddable && (reported.group() != Void.class || reported.addPrefix()
+                            || reported.useAsMultiColumn()
+                            || reported.follow())) {
+                        violations.add(where + ": inside an embeddable, @Reported sets only name, order, converter"
+                                + " and nullText");
+                        continue;
+                    }
+                    if (reported.addPrefix() && reported.group() == Void.class) {
+                        violations.add(where + ": addPrefix needs a group");
+                    }
+                    if (reported.useAsMultiColumn() && reported.group() == Void.class) {
+                        violations.add(where + ": useAsMultiColumn needs a group");
+                    }
+                    if (reported.group() != Void.class) {
+                        Class<?> sheet = groups.get(reported.group());
+                        if (sheet == null) {
+                            violations.add(where + ": no reported entity has the group " + reported.group().getName());
+                        } else if (sheet.isAssignableFrom(type.getJavaType())
+                                && groupOf(type.getJavaType()) == reported.group()) {
+                            violations.add(where + " is added to its own entity's sheet: use @Reported without a"
+                                    + " group");
+                        } else {
+                            unreached.put(where, reported.group().getName());
+                        }
+                    }
+                }
+            }
+        }
+
+        /**
+         * A {@code @Reported(follow = true)}: on a relationship, setting nothing but the group, one per group; a group
+         * of a reported entity, and without a group only on an entity with a sheet of its own.
+         */
+        private void checkFollow(
+                ManagedType<?> type,
+                String where,
+                Attribute<?, ?> attribute,
+                Reported reported,
+                Set<Class<?>> followed) {
+            if (!followed.add(reported.group())) {
+                violations.add(reported.group() == Void.class
+                        ? where + " has two @Reported(follow = true) without a group"
+                        : where + " has two @Reported(follow = true) with the group " + reported.group().getName());
+            }
+            if (targetEntity(attribute) == null) {
+                violations.add(where + ": follow is only for a relationship to an entity");
+            }
+            if (!onlyFollows(reported)) {
+                violations.add(where + ": a @Reported(follow = true) only follows; name, order, converter, nullText,"
+                        + " addPrefix and useAsMultiColumn belong to another @Reported");
+            }
+            if (reported.group() != Void.class && !groups.containsKey(reported.group())) {
+                violations.add(where + ": no reported entity has the group " + reported.group().getName());
+            }
+            if (reported.group() == Void.class && type instanceof EntityType<?> entity
+                    && !groups.containsKey(groupOf(entity.getJavaType()))) {
+                violations.add(where + ": follow = true without a group is for its own entity's sheet, which "
+                        + entity.getName() + " has not; set the group of the sheet to follow it for");
+            }
         }
 
         private <E> Table<E> table(EntityType<E> type, List<Class<?>> reportedTypes) {
@@ -357,27 +602,24 @@ public record SnapshotModel(List<Table<?>> tables) {
             }
             Set<String> keyAttributes = new HashSet<>();
             keyAttributes(type).forEach(attribute -> keyAttributes.add(attribute.getName()));
-            boolean businessKey = hasReportKey(type);
             Defaults defaults = defaults(type);
             List<ColumnModel> columns = new ArrayList<>(key);
-            List<Attribute<? super E, ?>> attributes = new ArrayList<>(type.getSingularAttributes());
-            type.getPluralAttributes().stream()
-                    .filter(attribute -> annotated(attribute, Reported.class))
+            List<Attribute<? super E, ?>> attributes = new ArrayList<>();
+            type.getAttributes().stream()
+                    .filter(attribute -> own(attribute) != null && !keyAttributes.contains(attribute.getName()))
                     .forEach(attributes::add);
             for (Attribute<? super E, ?> attribute : sorted(type.getJavaType(), attributes)) {
+                Spec spec = Spec.of(attribute, own(attribute), null);
                 if (attribute instanceof PluralAttribute<?, ?, ?> collection) {
-                    ColumnModel column = collectionColumn(type.getName(), collection, defaults);
+                    ColumnModel column = collectionColumn(type.getName(), collection, defaults, spec);
                     if (column != null) {
                         columns.add(column);
                     }
-                    continue;
+                } else {
+                    columns.addAll(columnsOf(type.getName(), (SingularAttribute<?, ?>) attribute, defaults, spec));
                 }
-                SingularAttribute<? super E, ?> singular = (SingularAttribute<? super E, ?>) attribute;
-                if (keyAttributes.contains(singular.getName()) || (businessKey && singular.isId())) {
-                    continue;
-                }
-                columns.addAll(columnsOf(type.getName(), singular, defaults));
             }
+            columns.addAll(added(type));
             List<String> names = columns.stream().map(ColumnModel::name).toList();
             names.stream()
                     .filter(name -> names.indexOf(name) != names.lastIndexOf(name))
@@ -387,6 +629,243 @@ public record SnapshotModel(List<Table<?>> tables) {
             boolean typed = reportedTypes.stream()
                     .anyMatch(other -> other != javaType && javaType.isAssignableFrom(other));
             return new Table<>(reportName(type), type.getName(), javaType, columns, key.size(), typed);
+        }
+
+        /**
+         * The columns other entities add to the table's sheet: every entity reached along relationships that follow
+         * the table's group, once, along its preferred path ({@link Reach#PREFERRED}); its attributes with {@link
+         * Reported#useAsMultiColumn()} along every path.
+         */
+        private List<ColumnModel> added(EntityType<?> type) {
+            Class<?> group = groupOf(type.getJavaType());
+            List<Reach> reaches = new ArrayList<>();
+            Set<Class<?>> visited = new HashSet<>();
+            visited.add(type.getJavaType());
+            walk(type, group, new ArrayDeque<>(), new ArrayDeque<>(), visited, reaches);
+            Map<Class<?>, List<Reach>> bySource = new LinkedHashMap<>();
+            reaches.forEach(reach -> bySource
+                    .computeIfAbsent(reach.source().getJavaType(), ignored -> new ArrayList<>())
+                    .add(reach));
+            bySource.values().forEach(paths -> paths.sort(Reach.PREFERRED));
+            List<List<Reach>> sources = new ArrayList<>(bySource.values());
+            sources.sort(Comparator.<List<Reach>>comparingInt(paths ->
+                            positions.getOrDefault(paths.getFirst().source().getJavaType(), Integer.MAX_VALUE))
+                    .thenComparing(List::getFirst, Reach.PREFERRED));
+            List<ColumnModel> columns = new ArrayList<>();
+            for (List<Reach> paths : sources) {
+                Map<Reach, String> prefixes = paths.size() > 1 ? prefixes(paths) : Map.of();
+                for (int i = 0; i < paths.size(); i++) {
+                    columns.addAll(block(type, paths.get(i), i > 0, prefixes.get(paths.get(i))));
+                }
+            }
+            return columns;
+        }
+
+        /** Follows every relationship of the entity that follows the group, depth first, no entity twice. */
+        private void walk(
+                EntityType<?> at, Class<?> group, Deque<Attribute<?, ?>> path, Deque<Integer> ranks,
+                Set<Class<?>> visited, List<Reach> reaches) {
+            List<Attribute<?, ?>> attributes = declarationOrder(at);
+            for (int rank = 0; rank < attributes.size(); rank++) {
+                Attribute<?, ?> attribute = attributes.get(rank);
+                EntityType<?> target = targetEntity(attribute);
+                if (target == null || !follows(at, attribute, group) || visited.contains(target.getJavaType())) {
+                    continue;
+                }
+                path.addLast(attribute);
+                ranks.addLast(rank);
+                List<Contribution> contributions = new ArrayList<>();
+                for (Attribute<?, ?> candidate : declarationOrder(target)) {
+                    for (Reported reported : annotations(candidate)) {
+                        if (reported.group() == group && !reported.follow()) {
+                            contributions.add(new Contribution(candidate, reported));
+                        }
+                    }
+                }
+                if (!contributions.isEmpty()) {
+                    reaches.add(new Reach(target, List.copyOf(path), List.copyOf(ranks), contributions));
+                }
+                visited.add(target.getJavaType());
+                walk(target, group, path, ranks, visited, reaches);
+                visited.remove(target.getJavaType());
+                path.removeLast();
+                ranks.removeLast();
+            }
+        }
+
+        /**
+         * The columns one path adds: each attribute's column(s), along the path, named.
+         *
+         * @param onlyMultiColumns whether only the attributes with {@link Reported#useAsMultiColumn()} are added (a
+         *     path other than the preferred one)
+         * @param pathPrefix the name prefix of those attributes' columns (with several paths), or {@code null}
+         */
+        private List<ColumnModel> block(
+                EntityType<?> sheet, Reach reach, boolean onlyMultiColumns, String pathPrefix) {
+            EntityType<?> source = reach.source();
+            String where = source.getName() + " → " + sheet.getName();
+            List<Contribution> contributions = reach.contributions().stream()
+                    .filter(contribution -> !onlyMultiColumns || contribution.annotation().useAsMultiColumn())
+                    .toList();
+            Map<Integer, String> orders = new HashMap<>();
+            for (Contribution contribution : contributions) {
+                int order = contribution.annotation().order();
+                String other = order == 0 ? null : orders.putIfAbsent(order, contribution.attribute().getName());
+                if (other != null) {
+                    violations.add(where + ": " + other + " and " + contribution.attribute().getName()
+                            + " have the same order " + order);
+                }
+            }
+            List<Contribution> arranged = new ArrayList<>(contributions.stream()
+                    .filter(contribution -> contribution.annotation().order() != 0)
+                    .sorted(Comparator.comparingInt(contribution -> contribution.annotation().order()))
+                    .toList());
+            contributions.stream().filter(contribution -> contribution.annotation().order() == 0)
+                    .forEach(arranged::add);
+            Defaults defaults = defaults(source);
+            List<ColumnModel> key = keyOf(source);
+            List<ColumnModel> columns = new ArrayList<>();
+            for (Contribution contribution : arranged) {
+                Attribute<?, ?> attribute = contribution.attribute();
+                unreached.remove(
+                        entityName(attribute.getDeclaringType()) + "." + attribute.getName());
+                Spec spec = Spec.of(attribute, contribution.annotation(), own(attribute));
+                List<ColumnModel> parts;
+                if (attribute instanceof PluralAttribute<?, ?, ?> collection) {
+                    if (!reach.toOne()) {
+                        violations.add(where + ": the collection " + attribute.getName()
+                                + " can be added to another sheet only along to-one relationships");
+                        continue;
+                    }
+                    ColumnModel column = collectionColumn(source.getName(), collection, defaults, spec);
+                    parts = column == null ? List.of() : List.of(column);
+                } else {
+                    parts = columnsOf(source.getName(), (SingularAttribute<?, ?>) attribute, defaults, spec);
+                }
+                String prefix = contribution.annotation().useAsMultiColumn() && pathPrefix != null
+                        ? pathPrefix
+                        : contribution.annotation().addPrefix() ? source.getName() : null;
+                for (ColumnModel part : parts) {
+                    ColumnModel column = reach.toOne() ? along(part, reach.path()) : toMany(part, reach.path(), key);
+                    if (column != null) {
+                        columns.add(column.renamed(prefix == null ? part.name() : prefix + "." + part.name()));
+                    }
+                }
+            }
+            return columns;
+        }
+
+        /** The column of the reached entity, read along the to-one path. */
+        private static ColumnModel along(ColumnModel column, List<Attribute<?, ?>> path) {
+            ColumnModel moved = column;
+            for (int i = path.size() - 1; i >= 0; i--) {
+                moved = moved.under(new Step(path.get(i).getName(), true));
+            }
+            return moved;
+        }
+
+        /**
+         * The column of the reached entities, read along the path with a collection: the texts of every reached entry,
+         * in the order of their keys, each entry once; {@code null} without the entity's key (a violation).
+         */
+        private static ColumnModel toMany(ColumnModel column, List<Attribute<?, ?>> path, List<ColumnModel> key) {
+            if (key.isEmpty()) {
+                return null;
+            }
+            List<Join> joins = path.stream()
+                    .map(attribute -> new Join(attribute.getName(), attribute.isCollection()))
+                    .toList();
+            int count = column.selections().size();
+            List<Selection> elements = new ArrayList<>(column.selections());
+            elements.addAll(selectionsOf(key));
+            Function<Object[], String> text = values -> column.text().apply(Arrays.copyOf(values, count));
+            Function<Object[], Key> order = values -> {
+                List<String> parts = new ArrayList<>(key.size());
+                int offset = count;
+                for (ColumnModel part : key) {
+                    int size = part.selections().size();
+                    parts.add(part.text().apply(Arrays.copyOfRange(values, offset, offset + size)));
+                    offset += size;
+                }
+                return Key.of(parts);
+            };
+            return new ColumnModel(column.name(), false, List.of(), values -> {
+                throw new IllegalStateException(column.name() + " is read by a query of its own");
+            }, new CollectionModel(joins, false, elements, text, order));
+        }
+
+        /**
+         * The name prefix of each path to one entity: the entities along it ({@code Genre.Shelf}), with the
+         * relationships when two paths pass the same entities ({@code Person[author]}, {@code Person[editor]}).
+         */
+        private Map<Reach, String> prefixes(List<Reach> paths) {
+            Map<Reach, String> prefixes = new HashMap<>();
+            paths.forEach(reach -> prefixes.put(reach, chain(reach.path(), false)));
+            if (new HashSet<>(prefixes.values()).size() < paths.size()) {
+                paths.forEach(reach -> prefixes.put(reach, chain(reach.path(), true)));
+            }
+            return prefixes;
+        }
+
+        private String chain(List<Attribute<?, ?>> path, boolean withAttributes) {
+            return path.stream()
+                    .map(attribute -> targetEntity(attribute).getName()
+                            + (withAttributes ? "[" + attribute.getName() + "]" : ""))
+                    .collect(Collectors.joining("."));
+        }
+
+        /** Whether the annotation sets nothing but {@code follow} and the group. */
+        private static boolean onlyFollows(Reported reported) {
+            return reported.name().isBlank()
+                    && reported.order() == 0
+                    && reported.converter() == DefaultReportConverter.class
+                    && reported.nullText().equals(DefaultReportConverter.NULL)
+                    && !reported.addPrefix()
+                    && !reported.useAsMultiColumn();
+        }
+
+        /**
+         * Whether the relationship of the entity is followed for the group: one of its annotations has {@code follow =
+         * true} and the group, or no group and the entity has the group.
+         */
+        private static boolean follows(EntityType<?> at, Attribute<?, ?> attribute, Class<?> group) {
+            for (Reported reported : annotations(attribute)) {
+                if (reported.follow()
+                        && (reported.group() == Void.class ? groupOf(at.getJavaType()) : reported.group()) == group) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** The entity a relationship attribute references (to-one, or the elements of a to-many), else {@code null}. */
+        private EntityType<?> targetEntity(Attribute<?, ?> attribute) {
+            if (attribute instanceof PluralAttribute<?, ?, ?> plural) {
+                return plural.getElementType().getPersistenceType() == PersistenceType.ENTITY
+                        && !(attribute instanceof MapAttribute<?, ?, ?>)
+                        ? metamodel.entity(plural.getElementType().getJavaType())
+                        : null;
+            }
+            PersistentAttributeType kind = attribute.getPersistentAttributeType();
+            return kind == PersistentAttributeType.MANY_TO_ONE || kind == PersistentAttributeType.ONE_TO_ONE
+                    ? metamodel.entity(attribute.getJavaType())
+                    : null;
+        }
+
+        /** The entity's attributes (also inherited ones) in declaration order of their fields, super classes first. */
+        private static List<Attribute<?, ?>> declarationOrder(ManagedType<?> type) {
+            List<String> declared = fields(type.getJavaType()).stream().map(Field::getName).toList();
+            List<Attribute<?, ?>> attributes = new ArrayList<>(type.getAttributes());
+            attributes.sort(Comparator.<Attribute<?, ?>>comparingInt(attribute -> {
+                        int index = declared.indexOf(attribute.getName());
+                        return index < 0 ? Integer.MAX_VALUE : index;
+                    })
+                    .thenComparing(Attribute::getName));
+            return attributes;
+        }
+
+        private static String entityName(ManagedType<?> type) {
+            return type instanceof EntityType<?> entity ? entity.getName() : type.getJavaType().getSimpleName();
         }
 
         /**
@@ -414,7 +893,8 @@ public record SnapshotModel(List<Table<?>> tables) {
                 Defaults defaults = defaults(type);
                 List<ColumnModel> columns = new ArrayList<>();
                 for (SingularAttribute<?, ?> attribute : attributes) {
-                    List<ColumnModel> part = columnsOf(type.getName(), attribute, defaults);
+                    List<ColumnModel> part =
+                            columnsOf(type.getName(), attribute, defaults, Spec.of(attribute, own(attribute), null));
                     if (part.isEmpty()) {
                         violations.add(type.getName() + "." + attribute.getName() + " cannot be a key attribute");
                     }
@@ -433,7 +913,7 @@ public record SnapshotModel(List<Table<?>> tables) {
             List<SingularAttribute<?, ?>> marked = new ArrayList<>();
             List<SingularAttribute<?, ?>> ids = new ArrayList<>();
             for (SingularAttribute<?, ?> attribute : ordered(type)) {
-                if (annotated(attribute, ReportKey.class)) {
+                if (annotation(attribute, ReportKey.class) != null) {
                     marked.add(attribute);
                 } else if (attribute.isId()) {
                     ids.add(attribute);
@@ -448,35 +928,27 @@ public record SnapshotModel(List<Table<?>> tables) {
             return ids;
         }
 
-        private boolean hasReportKey(EntityType<?> type) {
-            return type.getSingularAttributes().stream().anyMatch(attribute -> annotated(attribute, ReportKey.class));
-        }
-
         /**
          * The columns of one attribute, relative to its owner (an entity or an embeddable): none, one or (an embedded
          * value) several.
          *
          * @param defaults what the entity's {@link Reported} gives its attributes
+         * @param spec what the attribute's annotation sets
          */
-        private List<ColumnModel> columnsOf(String entity, SingularAttribute<?, ?> attribute, Defaults defaults) {
-            if (attribute.isVersion() || annotated(attribute, NotReported.class)) {
-                return List.of();
-            }
-            String name = columnName(attribute);
+        private List<ColumnModel> columnsOf(
+                String entity, SingularAttribute<?, ?> attribute, Defaults defaults, Spec spec) {
+            String name = spec.name();
             String column = entity + "." + attribute.getName();
             PersistentAttributeType kind = attribute.getPersistentAttributeType();
             boolean reference =
                     kind == PersistentAttributeType.MANY_TO_ONE || kind == PersistentAttributeType.ONE_TO_ONE;
-            if (reference && inverseOneToOne(attribute)) {
-                return List.of();
-            }
             if (!reference && kind != PersistentAttributeType.BASIC && kind != PersistentAttributeType.EMBEDDED) {
                 violations.add(column + " is a " + kind + " attribute, which a snapshot cannot read");
                 return List.of();
             }
-            String nullText = nullText(attribute, defaults);
+            String nullText = spec.nullText() == null ? defaults.nullText() : spec.nullText();
             Step step = new Step(attribute.getName(), reference);
-            Converter own = attributeConverter(column, attribute);
+            Converter own = attributeConverter(column, spec, attribute.getJavaType());
             if (own != null) {
                 // one column: the attribute's value (for a reference: the referenced entity)
                 return List.of(single(name, step, own.function(column, nullText)));
@@ -492,12 +964,12 @@ public record SnapshotModel(List<Table<?>> tables) {
                 case EMBEDDED -> {
                     EmbeddableType<?> embeddable = (EmbeddableType<?>) attribute.getType();
                     embeddable.getPluralAttributes().stream()
-                            .filter(part -> annotated(part, Reported.class))
+                            .filter(part -> annotations(part).length > 0)
                             .forEach(part -> violations.add(column + "." + part.getName()
                                     + " is a collection in an embeddable, which a snapshot cannot read"));
                     List<ColumnModel> columns = new ArrayList<>();
                     for (SingularAttribute<?, ?> part : ordered(embeddable)) {
-                        columnsOf(entity, part, defaults).forEach(child -> columns.add(
+                        columnsOf(entity, part, defaults, Spec.of(part, own(part), null)).forEach(child -> columns.add(
                                 child.under(step).named(name).guarded(Selection.of(step), nullText)));
                     }
                     yield columns;
@@ -511,24 +983,24 @@ public record SnapshotModel(List<Table<?>> tables) {
         }
 
         /**
-         * The column of a collection attribute with {@code @Reported}; {@code null} after a violation. An element is
-         * its text by the attribute's converter (checked against the element type), else the entity's, else the
-         * default; without a converter an embeddable element is its attributes' texts and an entity its key, each
-         * joined by {@code |}.
+         * The column of a collection attribute; {@code null} after a violation. An element is its text by the
+         * attribute's converter (checked against the element type), else the entity's, else the default; without a
+         * converter an embeddable element is its attributes' texts and an entity its key, each joined by {@code |}.
          */
-        private ColumnModel collectionColumn(String entity, PluralAttribute<?, ?, ?> attribute, Defaults defaults) {
+        private ColumnModel collectionColumn(
+                String entity, PluralAttribute<?, ?, ?> attribute, Defaults defaults, Spec spec) {
             String column = entity + "." + attribute.getName();
             if (attribute instanceof MapAttribute<?, ?, ?>) {
                 violations.add(column + " is a map, which a snapshot cannot read");
                 return null;
             }
-            if (annotated(attribute, ReportKey.class)) {
+            if (annotation(attribute, ReportKey.class) != null) {
                 violations.add(column + " is a collection, which cannot be a key attribute");
                 return null;
             }
-            String nullText = nullText(attribute, defaults);
+            String nullText = spec.nullText() == null ? defaults.nullText() : spec.nullText();
             Class<?> elementType = attribute.getElementType().getJavaType();
-            Converter own = attributeConverter(column, attribute, elementType);
+            Converter own = attributeConverter(column, spec, elementType);
             List<Selection> elements;
             Function<Object[], String> text;
             if (own != null) {
@@ -548,7 +1020,7 @@ public record SnapshotModel(List<Table<?>> tables) {
                     case EMBEDDABLE -> {
                         List<ColumnModel> parts = new ArrayList<>();
                         for (SingularAttribute<?, ?> part : ordered((EmbeddableType<?>) attribute.getElementType())) {
-                            parts.addAll(columnsOf(entity, part, defaults));
+                            parts.addAll(columnsOf(entity, part, defaults, Spec.of(part, own(part), null)));
                         }
                         elements = selectionsOf(parts);
                         text = joined(parts, null);
@@ -564,15 +1036,16 @@ public record SnapshotModel(List<Table<?>> tables) {
                 }
             }
             boolean indexed = attribute.getCollectionType() == PluralAttribute.CollectionType.LIST
-                    && annotated(attribute, OrderColumn.class);
+                    && annotation(attribute, OrderColumn.class) != null;
             return new ColumnModel(
-                    columnName(attribute),
+                    spec.name(),
                     false,
                     List.of(),
                     values -> {
                         throw new IllegalStateException(column + " is read by a query of its own");
                     },
-                    new CollectionModel(attribute.getName(), indexed, elements, text));
+                    new CollectionModel(
+                            List.of(new Join(attribute.getName(), true)), indexed, elements, text, null));
         }
 
         private static List<Selection> selectionsOf(List<ColumnModel> parts) {
@@ -624,28 +1097,14 @@ public record SnapshotModel(List<Table<?>> tables) {
             return new Defaults(converter, reported.nullText());
         }
 
-        /** The attribute's null text if it sets one other than the default, otherwise the entity's. */
-        private static String nullText(Attribute<?, ?> attribute, Defaults defaults) {
-            Reported reported = annotation(attribute, Reported.class);
-            return reported == null || reported.nullText().equals(DefaultReportConverter.NULL)
-                    ? defaults.nullText()
-                    : reported.nullText();
-        }
-
-        /** The attribute's own converter, or {@code null} for none; checks that it accepts the attribute's type. */
-        private Converter attributeConverter(String column, Attribute<?, ?> attribute) {
-            return attributeConverter(column, attribute, attribute.getJavaType());
-        }
-
-        /** The attribute's own converter for values of the type (of a collection: its elements), or {@code null}. */
-        private Converter attributeConverter(String column, Attribute<?, ?> attribute, Class<?> valueType) {
-            Reported reported = annotation(attribute, Reported.class);
-            if (reported == null || reported.converter() == DefaultReportConverter.class) {
+        /** The converter the spec sets for values of the type (of a collection: its elements), or {@code null}. */
+        private Converter attributeConverter(String column, Spec spec, Class<?> valueType) {
+            if (spec.converter() == DefaultReportConverter.class) {
                 return null;
             }
-            Converter converter = converter(column, reported.converter());
+            Converter converter = converter(column, spec.converter());
             if (converter != null && !converter.accepts(valueType)) {
-                violations.add(column + ": the converter " + reported.converter().getName() + " accepts "
+                violations.add(column + ": the converter " + spec.converter().getName() + " accepts "
                         + converter.accepts().getName() + ", not " + valueType.getName());
                 return null;
             }
@@ -730,17 +1189,31 @@ public record SnapshotModel(List<Table<?>> tables) {
             return Object.class;
         }
 
-        private static boolean inverseOneToOne(Attribute<?, ?> attribute) {
-            OneToOne oneToOne = annotation(attribute, OneToOne.class);
-            return oneToOne != null && !oneToOne.mappedBy().isEmpty();
+        /** The attribute's {@link Reported}s on its member or, for the other access type, on its field. */
+        private static Reported[] annotations(Attribute<?, ?> attribute) {
+            if (attribute.getJavaMember() instanceof AnnotatedElement element) {
+                Reported[] found = element.getAnnotationsByType(Reported.class);
+                if (found.length > 0) {
+                    return found;
+                }
+            }
+            Field field = field(attribute.getDeclaringType().getJavaType(), attribute.getName());
+            return field == null ? new Reported[0] : field.getAnnotationsByType(Reported.class);
         }
 
-        private static boolean annotated(Attribute<?, ?> attribute, Class<? extends Annotation> annotation) {
-            return annotation(attribute, annotation) != null;
+        /** The attribute's {@link Reported} without a group and without follow (its own column), or {@code null}. */
+        private static Reported own(Attribute<?, ?> attribute) {
+            for (Reported reported : annotations(attribute)) {
+                if (reported.group() == Void.class && !reported.follow()) {
+                    return reported;
+                }
+            }
+            return null;
         }
 
         /** The annotation on the attribute's member or, for the other access type, on its field. */
-        private static <A extends Annotation> A annotation(Attribute<?, ?> attribute, Class<A> annotation) {
+        private static <A extends java.lang.annotation.Annotation> A annotation(
+                Attribute<?, ?> attribute, Class<A> annotation) {
             if (attribute.getJavaMember() instanceof AnnotatedElement element) {
                 A found = element.getAnnotation(annotation);
                 if (found != null) {
@@ -785,16 +1258,10 @@ public record SnapshotModel(List<Table<?>> tables) {
             return arranged;
         }
 
-        /** The attribute's {@link Reported#order()}, 0 for none. */
+        /** The order of the attribute's {@link Reported} without a group, 0 for none. */
         private static int order(Attribute<?, ?> attribute) {
-            Reported reported = annotation(attribute, Reported.class);
+            Reported reported = own(attribute);
             return reported == null ? 0 : reported.order();
-        }
-
-        /** The attribute's {@link Reported#name()}, else its name. */
-        private static String columnName(Attribute<?, ?> attribute) {
-            Reported reported = annotation(attribute, Reported.class);
-            return reported == null || reported.name().isBlank() ? attribute.getName() : reported.name();
         }
 
         /** The declared fields of the class and its super classes, super classes first. */
@@ -823,18 +1290,35 @@ public record SnapshotModel(List<Table<?>> tables) {
             return null;
         }
 
+        /** The class's own class-level {@link Reported} (the first, if it has several), or {@code null}. */
+        private static Reported classAnnotation(Class<?> type) {
+            Reported[] annotations = type.getDeclaredAnnotationsByType(Reported.class);
+            return annotations.length == 0 ? null : annotations[0];
+        }
+
         /**
          * The class-level {@link Reported} of the entity class or, for an unannotated subclass, of its reported super
          * class.
          */
         private static Reported reported(Class<?> type) {
             for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-                Reported reported = current.getAnnotation(Reported.class);
+                Reported reported = classAnnotation(current);
                 if (reported != null) {
                     return reported;
                 }
             }
             return null;
+        }
+
+        /** The group of a reported entity class: its {@link Reported#group()}, else the class itself. */
+        private static Class<?> groupOf(Class<?> type) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                Reported reported = classAnnotation(current);
+                if (reported != null) {
+                    return reported.group() == Void.class ? current : reported.group();
+                }
+            }
+            return type;
         }
 
         private static String reportName(EntityType<?> type) {

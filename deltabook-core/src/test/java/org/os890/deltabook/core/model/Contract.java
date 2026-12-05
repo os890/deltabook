@@ -33,6 +33,7 @@ public class Contract {
     @GeneratedValue
     Long id;
 
+    @Reported
     String a;
 
     @ReportKey
@@ -41,6 +42,7 @@ public class Contract {
     @Reported(name = "Betrag", order = 2)
     BigDecimal amount;
 
+    @Reported
     String b;
 
     @Reported(order = 3)

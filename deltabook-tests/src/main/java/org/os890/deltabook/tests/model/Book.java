@@ -22,7 +22,6 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 
-import org.os890.deltabook.api.NotReported;
 import org.os890.deltabook.api.Reported;
 
 @Entity
@@ -32,15 +31,17 @@ public class Book {
     @Id
     Long id;
 
+    @Reported
     String name;
 
+    @Reported
     BigDecimal price;
 
+    @Reported
     @ManyToOne(fetch = FetchType.LAZY)
     Genre genre;
 
-    @NotReported
-    Instant touched;
+    Instant touched; // not a column
 
     protected Book() {}
 

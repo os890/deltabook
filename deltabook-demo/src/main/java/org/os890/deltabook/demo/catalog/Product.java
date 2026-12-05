@@ -23,7 +23,6 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 
-import org.os890.deltabook.api.NotReported;
 import org.os890.deltabook.api.ReportKey;
 import org.os890.deltabook.api.Reported;
 
@@ -40,17 +39,20 @@ public class Product {
     @Column(unique = true, nullable = false)
     String sku;
 
+    /** A column of its own sheet, and of its category's sheet ({@code Product.name}: the names of its products). */
+    @Reported
+    @Reported(group = Category.class, addPrefix = true)
     String name;
 
     /** Always two decimals and the currency in the reports. */
     @Reported(converter = Euro.class)
     BigDecimal price;
 
+    @Reported
     @ManyToOne
     Category category;
 
-    /** Changes with every import: not part of the reports. */
-    @NotReported
+    /** Changes with every import: no @Reported, so not part of the reports. */
     Instant lastImported;
 
     protected Product() {}

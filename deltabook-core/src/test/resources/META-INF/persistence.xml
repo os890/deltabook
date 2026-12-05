@@ -65,4 +65,33 @@
             <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
         </properties>
     </persistence-unit>
+
+    <persistence-unit name="groups" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.core.groups.Book</class>
+        <class>org.os890.deltabook.core.groups.Genre</class>
+        <class>org.os890.deltabook.core.groups.Person</class>
+        <class>org.os890.deltabook.core.groups.Shelf</class>
+        <class>org.os890.deltabook.core.groups.Review</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+        </properties>
+    </persistence-unit>
+
+    <persistence-unit name="groups-broken" transaction-type="RESOURCE_LOCAL">
+        <class>org.os890.deltabook.core.groupsbroken.Alpha</class>
+        <class>org.os890.deltabook.core.groupsbroken.Beta</class>
+        <class>org.os890.deltabook.core.groupsbroken.Gamma</class>
+        <class>org.os890.deltabook.core.groupsbroken.Delta</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+            <property name="jakarta.persistence.jdbc.user" value="sa"/>
+            <property name="hibernate.auto_quote_keyword" value="true"/>
+            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+        </properties>
+    </persistence-unit>
 </persistence>

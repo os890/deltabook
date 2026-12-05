@@ -18,11 +18,10 @@
  * module can use them without the rest of deltabook.
  *
  * <ul>
- *   <li>{@link org.os890.deltabook.api.Reported} (class): the entity is part of every snapshot; (attribute): its
- *       converter.
+ *   <li>{@link org.os890.deltabook.api.Reported} (class): the entity is part of every snapshot, with its group;
+ *       (attribute): a column of its own sheet, or of another entity's sheet, and the relationships to follow.
  *   <li>{@link org.os890.deltabook.api.ReportKey} (attribute): the entity's key in the reports instead of its
  *       {@code @Id}.
- *   <li>{@link org.os890.deltabook.api.NotReported} (attribute): the attribute is no column of the reports.
  *   <li>{@link org.os890.deltabook.api.ReportConverter} (with {@code @Reported(converter = …)} on an attribute or the
  *       entity): the text of a value; {@link org.os890.deltabook.api.DefaultReportConverter} is the default.
  * </ul>

@@ -31,6 +31,7 @@ public class Product {
     @Id
     Long id;
 
+    @Reported
     String label;
 
     protected Product() {}

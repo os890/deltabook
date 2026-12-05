@@ -17,33 +17,49 @@ package org.os890.deltabook.api;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a JPA entity whose entries are part of every snapshot (and so of the added, updated and removed reports), and
- * chooses the {@link ReportConverter} of an attribute.
+ * Declares what the reports show: the reported entities, their columns, and columns that other entities add to a
+ * sheet for context.
  *
- * <p><b>On an entity class</b>: the entity is reported. Its columns are its singular persistent attributes in
- * declaration order (super classes first): basic attributes, embedded attributes (flattened to {@code
- * embedded.attribute}) and to-one references (the referenced entry's key). The key columns come first; {@code @Version}
- * attributes, collections and attributes with {@link NotReported} are no columns. A subclass of a reported entity is
- * part of the super class's table unless it is annotated itself. {@link #converter()} is the converter of every basic
- * attribute of the entity (also inside embedded values) whose type it accepts and that has none of its own; {@link
- * #nullText()} the text of {@code null} in every column of the entity.
+ * <p><b>On an entity class</b> (at most one): the entity is reported, with a sheet of its own. {@link #group()} is the
+ * entity's group, a type-safe marker the attributes of other entities name to add columns to its sheet (default: the
+ * entity class itself). {@link #name()} and {@link #order()} are the sheet's name and position, {@link #converter()}
+ * the converter of every basic attribute of the entity (also inside embedded values) whose type it accepts and that
+ * has none of its own, {@link #nullText()} the text of {@code null} in every column of the entity. A subclass of a
+ * reported entity is part of the super class's table unless it is annotated itself. {@link #addPrefix()}, {@link
+ * #useAsMultiColumn()} and {@link #follow()} are for attributes only.
  *
- * <p><b>On an attribute</b> (its field or getter), every attribute is optional: {@link #name()} is the column's name
- * (default: the attribute's name), {@link #order()} its position among the columns of the entity (scoped to the class:
- * the attributes with an order come first, ascending, then the others in declaration order; the key columns stay in
- * front of the others; the attributes of an embeddable are ordered within their group). The converter gets the
- * attribute's value: for a reference the loaded referenced entity,
- * for an embedded attribute the embedded value, which is then one column instead of being flattened. The annotation is
- * only read on the attributes of reported entities (and of the entities they reference by key).
+ * <p><b>On an attribute</b> (its field or getter; repeatable): only an attribute with {@code @Reported} is a column,
+ * apart from the key. Every annotation of an attribute is about one sheet: the sheet of its {@link #group()}, by
+ * default its own entity's. One without {@link #follow()} makes the attribute a column of that sheet: without a group
+ * of its own entity's sheet, with {@code group = X.class} also of the sheet of the entity with the group {@code X},
+ * reached along relationships that follow {@code X}. Usually an attribute has one annotation without a group and none
+ * or several with one, e.g.
+ *
+ * <pre>{@code
+ * @Reported
+ * @Reported(group = Catalog.Books.class, addPrefix = true)
+ * String code;
+ * }</pre>
+ *
+ * <p>{@link #name()} is the column's name (default: the attribute's name; in another sheet: the name of the
+ * annotation without a group, if it sets one), {@link #order()} its position (scoped to the class: the attributes with
+ * an order come first, ascending, then the others in declaration order; the key columns stay in front of the others;
+ * in another sheet: among the columns its entity adds there). The converter gets the attribute's value: for a reference
+ * the loaded referenced entity, for an embedded attribute the embedded value, which is then one column instead of
+ * being flattened. In another sheet, an annotation without a converter or null text uses the ones of the annotation
+ * without a group. Basic attributes, embedded values (flattened to {@code embedded.attribute}), to-one references (the
+ * referenced entry's key) and collections ({@code [a, b]}) can be columns.
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.TYPE, ElementType.FIELD, ElementType.METHOD})
+@Repeatable(Reported.List.class)
 public @interface Reported {
 
     /**
@@ -70,4 +86,54 @@ public @interface Reported {
      * missing reference or embedded value, and of a {@code null} result of a converter.
      */
     String nullText() default DefaultReportConverter.NULL;
+
+    /**
+     * Entity: its group, a marker class or interface unique among the reported entities; {@code Void} means the entity
+     * class itself. Attribute: the group of the sheet the annotation is about (the attribute is added to it, or, with
+     * {@link #follow()}, followed for it); {@code Void} means its own entity's.
+     */
+    Class<?> group() default Void.class;
+
+    /**
+     * Attribute with a {@link #group()}: the column's name in the other sheet starts with the name of the attribute's
+     * entity, {@code Genre.code}, e.g. when several entities add a {@code code}.
+     */
+    boolean addPrefix() default false;
+
+    /**
+     * Attribute with a {@link #group()}: when several paths reach the attribute's entity, e.g. a person as a book's
+     * author and as its publisher, a column per path instead of one along the shortest; their names start with the
+     * entities along each path, {@code Person[author].name} and {@code Person[publisher].name}. Default: one column.
+     */
+    boolean useAsMultiColumn() default false;
+
+    /**
+     * Relationship attribute: {@code true} follows it to the entity it references, for the sheet of the annotation's
+     * {@link #group()}, so that entity's attributes with that group are added to the sheet. On the sheet's own entity
+     * {@code follow = true} is enough (the group defaults to its own); further along a path, a relationship is followed
+     * for a sheet only with {@code follow = true} and the sheet's group, e.g. {@code @Reported(follow = true, group =
+     * Catalog.Books.class)} on the genre's shelf for the books' sheet. Repeated for several sheets, one annotation per
+     * group. Only in the direction of the attribute, to-one (one value) or to-many (each column the texts of every
+     * referenced entry, {@code [a, b]}). When several paths reach an entity, its columns are added once, along the
+     * shortest path (of equal ones: the first relationship in declaration order), unless they are {@link
+     * #useAsMultiColumn()}. An annotation with {@code follow} only follows and sets nothing but the group; the
+     * relationship is a column only with another {@code @Reported}:
+     *
+     * <pre>{@code
+     * @Reported                  // the column "genre": the genre's key
+     * @Reported(follow = true)   // followed for its own entity's sheet
+     * @ManyToOne Genre genre;
+     * }</pre>
+     */
+    boolean follow() default false;
+
+    /** The container of repeated annotations. */
+    @Documented
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({ElementType.TYPE, ElementType.FIELD, ElementType.METHOD})
+    @interface List {
+
+        /** The annotations. */
+        Reported[] value();
+    }
 }

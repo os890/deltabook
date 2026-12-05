@@ -23,6 +23,7 @@ import org.os890.deltabook.api.Reported;
 @Reported(order = 7)
 public class Bundle extends Product {
 
+    @Reported
     int size;
 
     protected Bundle() {}
