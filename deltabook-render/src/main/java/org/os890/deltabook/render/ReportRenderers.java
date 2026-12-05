@@ -25,7 +25,7 @@ import java.util.ServiceLoader;
 public final class ReportRenderers {
 
     /** The format by default. */
-    public static final String DEFAULT = ExcelRenderer.NAME;
+    public static final String DEFAULT = "excel";
 
     private ReportRenderers() {}
 
@@ -40,7 +40,9 @@ public final class ReportRenderers {
         if (renderer == null) {
             throw new IllegalArgumentException(
                     "no report format named '" + name + "' (deltabook.report.formats); there are "
-                            + renderers.keySet());
+                            + renderers.keySet() + ". The built-in formats are modules of their own: deltabook-excel"
+                            + " (excel), deltabook-json (json), deltabook-markdown (markdown, summary), or all in"
+                            + " deltabook-all");
         }
         return renderer;
     }

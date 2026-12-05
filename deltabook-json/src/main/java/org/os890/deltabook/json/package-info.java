@@ -13,15 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.excel;
-
 /**
- * An optional second header row of the diff reports: per entity and column a tag (e.g. the column's name in an import
- * format), empty when there is none. Without column tags, the diff reports have one header row.
+ * The format {@code json}: one JSON document per report ({@link org.os890.deltabook.json.JsonRenderer}). Needs a
+ * Jakarta JSON Processing implementation at runtime.
  */
-@FunctionalInterface
-public interface ColumnTags {
-
-    /** The tag of the entity's column, empty when there is none. */
-    String tagOf(String entity, String column);
-}
+package org.os890.deltabook.json;

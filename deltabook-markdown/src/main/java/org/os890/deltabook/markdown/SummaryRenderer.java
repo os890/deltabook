@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.render;
+package org.os890.deltabook.markdown;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -24,6 +24,8 @@ import java.util.stream.Collectors;
 
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportRenderer;
 
 /**
  * A short Markdown summary ({@value #NAME}, {@code <base>.md}), e.g. for a chat or a pull request: a heading, a line
@@ -46,7 +48,7 @@ public class SummaryRenderer implements ReportRenderer {
             return List.of();
         }
         String text = text(report);
-        return List.of(Files.write(directory, baseName + ".md", out -> {
+        return List.of(ReportRenderer.writeFile(directory, baseName + ".md", out -> {
             try {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             } catch (java.io.IOException e) {

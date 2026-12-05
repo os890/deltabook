@@ -39,7 +39,7 @@
     <dependencies>
         <dependency>
             <groupId>org.os890.deltabook</groupId>
-            <artifactId>deltabook-cdi</artifactId>
+            <artifactId>deltabook-all</artifactId>
         </dependency>
         <dependency>
             <groupId>jakarta.enterprise</groupId>

@@ -15,33 +15,32 @@
  */
 package org.os890.deltabook.cdi;
 
-import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.SnapshotDiff;
-import org.os890.deltabook.excel.ColumnTags;
-import org.os890.deltabook.excel.ExcelReports;
-import org.os890.deltabook.excel.ReportKind;
 import org.os890.deltabook.render.ReportContent;
 import org.os890.deltabook.render.ReportRenderer;
 import org.os890.deltabook.render.ReportRenderers;
 
 /**
  * The CDI event fired after the transaction of a {@link ChangeCapture} completed (synchronously, in the thread that
- * completed it): on a commit with the diff and the errors, on a rollback with the errors only. The workbooks are
- * rendered on demand.
+ * completed it): on a commit with the diff and the errors, on a rollback with the errors only. The files are written
+ * on demand, in the formats of the format modules on the class path ({@code deltabook-excel}, {@code -json}, {@code
+ * -markdown}); {@link #content()} is the input of each format's own API, e.g. {@code
+ * ExcelReports.render(report.content())} for the workbooks in memory.
  *
  * <p>Every part of a report can be narrowed to entities with an {@link EntityFilter} ({@code diff(filter)}, {@code
- * kinds(filter)}, {@code workbooks(filter)}, {@code writeTo(directory, baseName, filter)}): several reports from one
+ * kinds(filter)}, {@code content(filter)}, {@code writeTo(directory, baseName, filter)}): several reports from one
  * capture. The errors are never filtered.
  *
  * <pre>{@code
@@ -76,8 +75,6 @@ public final class ChangeReport {
     private final boolean full;
 
     private volatile Iterable<? extends ReportRenderer> renderers = List.of();
-
-    private Map<ReportKind, byte[]> workbooks;
 
     ChangeReport(
             String name,
@@ -157,7 +154,7 @@ public final class ChangeReport {
         SnapshotDiff part = diff(filter).orElse(null);
         Set<ReportKind> kinds = EnumSet.noneOf(ReportKind.class);
         for (ReportKind kind : ReportKind.values()) {
-            if (ExcelReports.hasContent(kind, part, errors)) {
+            if (kind.hasContent(part, errors)) {
                 kinds.add(kind);
             }
         }
@@ -169,40 +166,24 @@ public final class ChangeReport {
         return kinds().isEmpty();
     }
 
-    /** The workbooks of the reports that have entries (rendered once, kept in memory). */
-    public synchronized Map<ReportKind, byte[]> workbooks() {
-        if (workbooks == null) {
-            workbooks = Map.copyOf(ExcelReports.render(diff, errors, tags));
-        }
-        return workbooks;
-    }
-
     /**
-     * The workbooks of the reports of the entities the filter includes (the errors report unfiltered; rendered anew).
+     * What the formats render: name, outcome, whether it is a full report, the diff (or none), the errors and the
+     * column tags; e.g. {@code ExcelReports.render(report.content())} or {@code MarkdownReports.render(...)}.
      */
-    public Map<ReportKind, byte[]> workbooks(EntityFilter filter) {
-        return Map.copyOf(ExcelReports.render(diff(filter).orElse(null), errors, tags));
+    public ReportContent content() {
+        return content(EntityFilter.ALL);
+    }
+
+    /** {@link #content()} of the entities the filter includes (the errors unfiltered). */
+    public ReportContent content(EntityFilter filter) {
+        return new ReportContent(name, outcome.name(), full, diff(filter).orElse(null), errors, tags);
     }
 
     /**
-     * Writes the report of the kind to the stream (not closed), also an empty one.
+     * Writes every report that has entries to the directory (created if missing) in the configured formats (default
+     * {@code excel}: {@code <name>-<kind>.xlsx}), replacing files of the same name; the name is made a safe file name.
      *
-     * @throws IllegalArgumentException for a diff report without a diff
-     */
-    public void write(ReportKind kind, OutputStream out) {
-        write(kind, EntityFilter.ALL, out);
-    }
-
-    /** Writes the report of the kind for the entities the filter includes to the stream (not closed). */
-    public void write(ReportKind kind, EntityFilter filter, OutputStream out) {
-        ExcelReports.write(kind, diff(filter).orElse(null), errors, tags, out);
-    }
-
-    /**
-     * Writes every report that has entries to the directory (created if missing) as {@code <name>-<kind>.xlsx},
-     * replacing files of the same name; the name is made a safe file name.
-     *
-     * @return the written files, in kind order
+     * @return the written files, in the order of the formats
      */
     public List<Path> writeTo(Path directory) {
         return writeTo(directory, fileName(name));
@@ -218,11 +199,16 @@ public final class ChangeReport {
      * configuration entry {@value #FORMATS} (default: {@code excel}): e.g. one set of files per team from one capture.
      */
     public List<Path> writeTo(Path directory, String baseName, EntityFilter filter) {
+        return writeTo(directory, baseName, filter, configuredFormats());
+    }
+
+    /** The formats of the configuration entry {@value #FORMATS}, default {@code excel}. */
+    static String[] configuredFormats() {
         String formats = DeltabookConfig.value(FORMATS).orElse(ReportRenderers.DEFAULT);
-        return writeTo(directory, baseName, filter, Arrays.stream(formats.split(","))
+        return Arrays.stream(formats.split(","))
                 .map(String::trim)
                 .filter(format -> !format.isEmpty())
-                .toArray(String[]::new));
+                .toArray(String[]::new);
     }
 
     /**
@@ -234,8 +220,7 @@ public final class ChangeReport {
      * @throws IllegalArgumentException for an unknown format
      */
     public List<Path> writeTo(Path directory, String baseName, EntityFilter filter, String... formats) {
-        ReportContent content = new ReportContent(
-                name, outcome.name(), full, diff(filter).orElse(null), errors, tags);
+        ReportContent content = content(filter);
         List<Path> files = new ArrayList<>();
         for (String format : formats) {
             files.addAll(ReportRenderers.named(format, renderers).write(content, directory, fileName(baseName)));

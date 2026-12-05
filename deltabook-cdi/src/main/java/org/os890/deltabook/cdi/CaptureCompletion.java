@@ -21,7 +21,7 @@ import jakarta.enterprise.event.Event;
 import jakarta.transaction.Status;
 import jakarta.transaction.Synchronization;
 
-import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.render.ReportRenderer;
 
 /**

@@ -15,8 +15,18 @@
  */
 package org.os890.deltabook.render;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
+
+import org.os890.deltabook.core.ColumnTags;
+import org.os890.deltabook.core.EntityFilter;
+import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.core.SnapshotSource;
 
 /**
  * Writes reports in one format. Implementations are stateless or thread-safe: one instance serves every report;
@@ -37,4 +47,44 @@ public interface ReportRenderer {
      * @throws java.io.UncheckedIOException when a file cannot be written
      */
     List<Path> write(ReportContent report, Path directory, String baseName);
+
+    /**
+     * Writes the full report of a snapshot (every entry of the entities the filter includes, as added; outcome {@code
+     * COMMITTED}, no errors), none when it has no entries. By default from the diff against an empty snapshot, built in
+     * memory; a format that can streams it from the snapshot's tables instead ({@code excel}, {@code markdown}).
+     *
+     * @param name the report's name
+     * @param tags the column tags, or {@code null} for none
+     * @return the written files
+     * @throws java.io.UncheckedIOException when a file cannot be written
+     */
+    default List<Path> writeFull(
+            String name,
+            SnapshotSource snapshot,
+            EntityFilter filter,
+            ColumnTags tags,
+            Path directory,
+            String baseName) {
+        SnapshotDiff full = SnapshotDiff.full(snapshot, filter);
+        return write(new ReportContent(name, "COMMITTED", true, full, List.of(), tags), directory, baseName);
+    }
+
+    /**
+     * Writes a file of a renderer into the directory (created if missing), replacing one of the same name.
+     *
+     * @return the file
+     * @throws UncheckedIOException when it cannot be written
+     */
+    static Path writeFile(Path directory, String fileName, Consumer<OutputStream> content) {
+        try {
+            Files.createDirectories(directory);
+            Path file = directory.resolve(fileName);
+            try (OutputStream out = Files.newOutputStream(file)) {
+                content.accept(out);
+            }
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 }

@@ -40,10 +40,6 @@
         </dependency>
         <dependency>
             <groupId>org.os890.deltabook</groupId>
-            <artifactId>deltabook-excel</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.os890.deltabook</groupId>
             <artifactId>deltabook-render</artifactId>
         </dependency>
         <!-- provided by the application or the server -->

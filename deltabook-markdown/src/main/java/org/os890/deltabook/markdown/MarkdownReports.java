@@ -13,8 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.render;
+package org.os890.deltabook.markdown;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashSet;
@@ -24,18 +27,22 @@ import java.util.Set;
 import java.util.function.Function;
 
 import org.os890.deltabook.core.Column;
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityDiff;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.Row;
+import org.os890.deltabook.core.RowCursor;
 import org.os890.deltabook.core.SnapshotDiff;
+import org.os890.deltabook.core.SnapshotSource;
+import org.os890.deltabook.core.TableSource;
 import org.os890.deltabook.core.UpdatedRow;
-import org.os890.deltabook.excel.ColumnTags;
-import org.os890.deltabook.excel.ExcelReports;
-import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.render.ReportContent;
 
 /**
- * The reports as Markdown, in the layout of the workbooks ({@link ExcelReports}): one text per report, one table per
- * sheet.
+ * The reports as Markdown, in the layout of the workbooks (module {@code deltabook-excel}): one text per report, one
+ * table per sheet.
  *
  * <ul>
  *   <li>A diff report: a heading ({@code # <name>: added}), a table {@code contents} (sheet, entity, entries), then a
@@ -52,8 +59,13 @@ public final class MarkdownReports {
 
     private MarkdownReports() {}
 
+    /** Every report of the content that has entries ({@link ReportKind#hasContent}). */
+    public static Map<ReportKind, String> render(ReportContent report) {
+        return render(report.name(), report.diff(), report.errors(), report.tags());
+    }
+
     /**
-     * Every report that has entries, as for the workbooks ({@link ExcelReports#hasContent}).
+     * Every report that has entries ({@link ReportKind#hasContent}).
      *
      * @param name the report's name, in the headings
      * @param diff the diff, or {@code null} (e.g. after a rollback)
@@ -63,7 +75,7 @@ public final class MarkdownReports {
             String name, SnapshotDiff diff, List<ReportError> errors, ColumnTags tags) {
         Map<ReportKind, String> reports = new EnumMap<>(ReportKind.class);
         for (ReportKind kind : ReportKind.values()) {
-            if (ExcelReports.hasContent(kind, diff, errors)) {
+            if (kind.hasContent(diff, errors)) {
                 reports.put(kind, text(kind, name, diff, errors, tags));
             }
         }
@@ -90,6 +102,45 @@ public final class MarkdownReports {
             case ERRORS -> errors(text, errors);
         }
         return text.toString();
+    }
+
+    /**
+     * Writes the full report of a snapshot (the layout of the added report: every entry of the entities the filter
+     * includes) straight from its tables, as a stream: with a stored snapshot, memory stays low however many entries
+     * there are. The writer is not closed.
+     *
+     * @param tags the column tags, or {@code null} for none
+     * @throws UncheckedIOException when the writer fails
+     */
+    public static void writeFull(
+            String name, SnapshotSource snapshot, EntityFilter filter, ColumnTags tags, Writer out) {
+        try {
+            StringBuilder text = new StringBuilder("# ").append(cell(name)).append(": ")
+                    .append(ReportKind.ADDED.id()).append('\n');
+            text.append("\n## contents\n\n| sheet | entity | entries |\n|---|---|---|\n");
+            List<? extends TableSource> tables = snapshot.tables().stream()
+                    .filter(table -> filter.includes(table.entity()) && table.size() > 0)
+                    .toList();
+            for (TableSource table : tables) {
+                line(text, List.of(cell(table.entity()), cell(table.entity()), Integer.toString(table.size())));
+            }
+            out.write(text.toString());
+            for (TableSource table : tables) {
+                StringBuilder header = new StringBuilder();
+                header(header, table.entity(), table.columns(), tags, null);
+                out.write(header.toString());
+                try (RowCursor rows = table.cursor()) {
+                    while (rows.hasNext()) {
+                        StringBuilder row = new StringBuilder();
+                        line(row, rows.next().values().stream().map(MarkdownReports::cell).toList());
+                        out.write(row.toString());
+                    }
+                }
+            }
+            out.flush();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private static void rows(

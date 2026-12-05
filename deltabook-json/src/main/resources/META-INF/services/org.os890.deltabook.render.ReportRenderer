@@ -12,7 +12,4 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-org.os890.deltabook.render.ExcelRenderer
-org.os890.deltabook.render.JsonRenderer
-org.os890.deltabook.render.MarkdownRenderer
-org.os890.deltabook.render.SummaryRenderer
+org.os890.deltabook.json.JsonRenderer

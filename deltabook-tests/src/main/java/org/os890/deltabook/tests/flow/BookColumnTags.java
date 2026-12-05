@@ -18,7 +18,7 @@ package org.os890.deltabook.tests.flow;
 import java.util.Locale;
 import jakarta.enterprise.context.ApplicationScoped;
 
-import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.core.ColumnTags;
 
 /** The second header row of the diff reports: the delivery format's tag of a book's column. */
 @ApplicationScoped

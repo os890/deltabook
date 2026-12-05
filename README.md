@@ -46,13 +46,33 @@ handed in.
 
 ## Quick start
 
+**All in one:** the CDI integration and every format (Excel, JSON, Markdown):
+
+```xml
+<dependency>
+    <groupId>org.os890.deltabook</groupId>
+    <artifactId>deltabook-all</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+**Or only what you need,** e.g. the CDI integration and the Excel workbooks:
+
 ```xml
 <dependency>
     <groupId>org.os890.deltabook</groupId>
     <artifactId>deltabook-cdi</artifactId>
     <version>0.1.0-SNAPSHOT</version>
 </dependency>
+<dependency>
+    <groupId>org.os890.deltabook</groupId>
+    <artifactId>deltabook-excel</artifactId>   <!-- or deltabook-json, deltabook-markdown -->
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
 ```
+
+Each format is a module of its own, so only the formats you add bring their dependencies (Apache POI comes with
+`deltabook-excel` alone). See [Modules](#modules).
 
 **1. Mark an entity:**
 
@@ -139,8 +159,9 @@ Each workbook starts with a sheet `contents` that lists its entity sheets, e.g. 
 `ChangeReport` has:
 - **State:** `name()`, `outcome()` (`COMMITTED`/`ROLLED_BACK`), `diff()` and `errors()`;
 - **Report kinds:** `kinds()` (the reports that have entries) and `isEmpty()`;
-- **Workbooks:** `workbooks()` (`Map<ReportKind, byte[]>`), `write(kind, OutputStream)`, and `writeTo(directory[,
-  baseName])`.
+- **Files:** `writeTo(directory[, baseName])`, in the [configured formats](#9-other-report-formats);
+- **Content:** `content()`, the input of a format's own API, e.g. `ExcelReports.render(report.content())` for the
+  workbooks in memory (`Map<ReportKind, byte[]>`), or `MarkdownReports.render(report.content())`.
 
 The key of an entry is its `@Id` by default; an entry whose key appears only after the flow is added, one only before
 is removed, and one in both with different values is updated.
@@ -501,7 +522,7 @@ void write(@Observes ChangeReport report) {
 
 - **Excluding instead:** `EntityFilter.excluding(AuditEntry.class)`.
 - **Errors:** the errors report is never filtered; each call writes it.
-- **More:** `report.diff(filter)`, `report.kinds(filter)`, `report.workbooks(filter)`, `write(kind, filter, out)`; in
+- **More:** `report.diff(filter)`, `report.kinds(filter)`, `report.content(filter)`; in
   core `SnapshotDiff.of(before, after, filter)` (other tables aren't read at all) and `diff.filter(filter)`.
 - **Which table a class stands for:** the class itself if it has its own `@Reported`, otherwise its nearest reported
   superclass. A reported subclass has a table of its own and must be listed separately.
@@ -544,9 +565,11 @@ reporting.writeFullReport("inventory", dir, EntityFilter.ALL);
   state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
-- **Streaming:** `writeFullReport` writes the Excel workbook and builds no diff in memory. With the
+- **Streaming:** `writeFullReport` writes the configured formats (or the ones given after the `EntityFilter`). The
+  `excel` and `markdown` formats stream it and build no diff in memory: with the
   [file store](#10-large-data-the-file-store-or-your-own-store), or any store that keeps its rows outside the heap,
-  memory stays at about one chunk. Tables the `EntityFilter` excludes are not read at all.
+  memory stays at about one chunk. Other formats build the diff in memory. Tables the `EntityFilter` excludes are not
+  read at all.
 - **Another `EntityManager`** than the `@Default` one: `fullReport(em, name, filter)` and `writeFullReport(em, name,
   dir, filter, entities)`.
 
@@ -593,7 +616,7 @@ SnapshotDiff diff = SnapshotDiff.of(Snapshots.load(file), Snapshots.take(entityM
 ### 9. Other report formats
 
 Next to the Excel workbooks, a report can be written as JSON, as Markdown (the workbooks' tables, or a short summary),
-or in a format of your own.
+or in a format of your own. Each built-in format is a module of its own (all of them are in `deltabook-all`).
 
 **For every report:**
 
@@ -648,16 +671,17 @@ Book: 1 added, 1 updated, 1 removed
 ```
 ~~~
 
-| Format | Files | Content |
-|---|---|---|
-| `excel` | `<base>-added.xlsx`, `-updated`, `-removed`, `-errors` | the [workbooks](#reports) |
-| `json` | `<base>.json` | name, outcome, full; per entity its columns and its added, updated and removed entries; the errors |
-| `markdown` | `<base>-added.md`, `-updated`, `-removed`, `-errors` | the workbooks as Markdown: a table per sheet, the changed cells in bold, column tags as a first row in italics |
-| `summary` | `<base>.md` | a heading, a summary line, the diff as text and a table of the errors, e.g. for a chat |
+| Format | Module | Files | Content |
+|---|---|---|---|
+| `excel` | `deltabook-excel` | `<base>-added.xlsx`, `-updated`, `-removed`, `-errors` | the [workbooks](#reports) |
+| `json` | `deltabook-json` | `<base>.json` | name, outcome, full; per entity its columns and its added, updated and removed entries; the errors |
+| `markdown` | `deltabook-markdown` | `<base>-added.md`, `-updated`, `-removed`, `-errors` | the workbooks as Markdown: a table per sheet, the changed cells in bold, column tags as a first row in italics |
+| `summary` | `deltabook-markdown` | `<base>.md` | a heading, a summary line, the diff as text and a table of the errors, e.g. for a chat |
 
 Each format writes only when the report has something to report. JSON needs a JSON-P implementation at runtime.
-Without CDI, `MarkdownReports.render(name, diff, errors, tags)` gives the Markdown texts, like `ExcelReports` the
-workbooks.
+A format that isn't on the class path fails with the module to add. `MarkdownReports.render(report.content())` gives
+the Markdown texts in memory, like `ExcelReports.render(report.content())` the workbooks; without CDI they take the
+diff, the errors and the column tags.
 
 **A format of your own:**
 
@@ -774,7 +798,8 @@ assertThat(inventory).isFull().diff().hasCounts("Book", 3, 0, 0);
 
 ### 12. Without CDI
 
-`deltabook-core` and `deltabook-excel` work on their own, with any JPA provider.
+`deltabook-core` and the format modules (`deltabook-excel`, `-json`, `-markdown`) work on their own, with any JPA
+provider.
 
 **A resource-local flow:**
 
@@ -1019,18 +1044,23 @@ context for a request-scoped one.
 
 | Module | Contents | Dependencies |
 |---|---|---|
+| `deltabook-all` | all in one: `deltabook-cdi` and every format | cdi, excel, json, markdown |
 | `deltabook-api` | `@Reported`, `@ReportKey`, `ReportConverter`, `DefaultReportConverter` | none |
-| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
-| `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
-| `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`), `MarkdownReports`, and the `excel`, `json`, `markdown` and `summary` formats | core, excel; JSON-P API (provided) |
-| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
+| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`, `ReportKind`, `ColumnTags`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
+| `deltabook-render` | the renderer SPI: `ReportRenderer`, `ReportContent`, `ReportRenderers` | core |
+| `deltabook-excel` | the format `excel`: `ExcelReports`, `ExcelRenderer` | core, render, Apache POI |
+| `deltabook-json` | the format `json`: `JsonRenderer` | core, render, JSON-P API (provided; an implementation at runtime) |
+| `deltabook-markdown` | the formats `markdown` and `summary`: `MarkdownReports`, `MarkdownRenderer`, `SummaryRenderer` | core, render |
+| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
 | `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |
 | `deltabook-demo` | a catalog import with three business flows | not published |
 | `deltabook-docs` | checks the listings of this README with the project's Checkstyle rules | not published |
 
-A domain module that only needs the annotations depends on `deltabook-api`.
+A domain module that only needs the annotations depends on `deltabook-api`. An application depends on
+`deltabook-all`, or on `deltabook-cdi` and the format modules it needs: a format module on the class path registers
+its formats through the `ServiceLoader`; `excel`, the default format, needs `deltabook-excel`.
 
 ### Build and demo
 

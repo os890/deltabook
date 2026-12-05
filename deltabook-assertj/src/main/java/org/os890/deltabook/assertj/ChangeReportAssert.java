@@ -24,7 +24,7 @@ import org.assertj.core.api.AbstractAssert;
 import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
-import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.core.ReportKind;
 
 /** Assertions of a {@link ChangeReport}. */
 public class ChangeReportAssert extends AbstractAssert<ChangeReportAssert, ChangeReport> {

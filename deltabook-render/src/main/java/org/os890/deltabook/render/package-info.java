@@ -15,8 +15,9 @@
  */
 /**
  * The report renderers: a {@link org.os890.deltabook.render.ReportRenderer} writes a {@link
- * org.os890.deltabook.render.ReportContent} as files of its format. Built in: {@code excel} (the workbooks), {@code
- * json} and {@code markdown}; registered with the {@link java.util.ServiceLoader}, like a custom renderer (or, with
- * the CDI integration, as a bean); found by {@link org.os890.deltabook.render.ReportRenderers}.
+ * org.os890.deltabook.render.ReportContent} as files of its format. The formats are modules of their own: {@code
+ * deltabook-excel} ({@code excel}), {@code deltabook-json} ({@code json}) and {@code deltabook-markdown} ({@code
+ * markdown}, {@code summary}); each registers its renderers with the {@link java.util.ServiceLoader}, like a custom
+ * renderer (or, with the CDI integration, as a bean); found by {@link org.os890.deltabook.render.ReportRenderers}.
  */
 package org.os890.deltabook.render;

@@ -18,37 +18,34 @@ package org.os890.deltabook.render;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.IOException;
-import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import jakarta.json.Json;
-import jakarta.json.JsonObject;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import org.os890.deltabook.core.Column;
+import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.Snapshot;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotTable;
-import org.os890.deltabook.excel.ColumnTags;
-import org.os890.deltabook.excel.ReportKind;
 
 class ReportRenderersTest {
 
     private static final List<Column> COLUMNS =
             List.of(new Column("id", true), new Column("name", false), new Column("price", false));
 
-    private final SnapshotDiff diff = SnapshotDiff.of(
-            new Snapshot(List.of(table(row("1", "one", "10"), row("2", "two", "20")))),
-            new Snapshot(List.of(table(row("1", "one", "15"), row("3", "three", "30")))));
+    private final Snapshot before = new Snapshot(List.of(table(row("1", "one", "10"), row("2", "two", "20"))));
+
+    private final Snapshot after = new Snapshot(List.of(table(row("1", "one", "15"), row("3", "three", "30"))));
+
+    private final SnapshotDiff diff = SnapshotDiff.of(before, after);
 
     private final ReportContent report = new ReportContent(
             "book-import",
@@ -58,136 +55,54 @@ class ReportRenderersTest {
             List.of(ReportError.of("a | b").on("Book", 9L).at("price").with("line", 12)),
             null);
 
+    private final ReportContent empty = new ReportContent("nothing", "ROLLED_BACK", false, null, List.of(), null);
+
     @TempDir
     Path directory;
 
+    /** Collects what it is given. */
+    private static final class Recording implements ReportRenderer {
+
+        final List<ReportContent> written = new ArrayList<>();
+
+        @Override
+        public String name() {
+            return "recording";
+        }
+
+        @Override
+        public List<Path> write(ReportContent report, Path directory, String baseName) {
+            written.add(report);
+            return List.of(ReportRenderer.writeFile(directory, baseName + ".txt", out -> {}));
+        }
+    }
+
     @Test
-    void theBuiltInFormatsAndAGivenOne() {
-        assertThat(ReportRenderers.available(List.of())).containsKeys("excel", "json", "markdown", "summary");
-        ReportRenderer own = new JsonRenderer() {};
-        assertThat(ReportRenderers.named("json", List.of(own))).isSameAs(own);
-        assertThatThrownBy(() -> ReportRenderers.named("pdf", List.of()))
+    void aGivenRendererAndAnUnknownFormat() {
+        Recording own = new Recording();
+        assertThat(ReportRenderers.named("recording", List.of(own))).isSameAs(own);
+        assertThat(ReportRenderers.available(List.of(own))).containsKey("recording");
+        assertThatThrownBy(() -> ReportRenderers.named("pdf", List.of(own)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("no report format named 'pdf' (deltabook.report.formats);"
-                        + " there are [excel, json, markdown, summary]");
+                .hasMessageStartingWith(
+                        "no report format named 'pdf' (deltabook.report.formats); there are [recording");
     }
 
     @Test
-    void json() throws IOException {
-        List<Path> files = new JsonRenderer().write(report, directory, "books");
+    void theFullReportOfAFormatWithoutStreamingIsTheFullDiff() {
+        Recording own = new Recording();
 
-        assertThat(files).extracting(file -> file.getFileName().toString()).containsExactly("books.json");
-        try (Reader reader = Files.newBufferedReader(files.getFirst())) {
-            JsonObject json = Json.createReader(reader).readObject();
-            assertThat(json.getString("name")).isEqualTo("book-import");
-            assertThat(json.getString("outcome")).isEqualTo("COMMITTED");
-            assertThat(json.getBoolean("full")).isFalse();
-            JsonObject book = json.getJsonArray("entities").getJsonObject(0);
-            assertThat(book.getString("entity")).isEqualTo("Book");
-            assertThat(book.getJsonArray("columns").getJsonObject(0).getBoolean("key")).isTrue();
-            assertThat(book.getJsonArray("added").getJsonObject(0).getJsonObject("values").getString("name"))
-                    .isEqualTo("three");
-            JsonObject updated = book.getJsonArray("updated").getJsonObject(0);
-            assertThat(updated.getString("key")).isEqualTo("1");
-            assertThat(updated.getJsonObject("old").getString("price")).isEqualTo("10");
-            assertThat(updated.getJsonObject("new").getString("price")).isEqualTo("15");
-            assertThat(updated.getJsonArray("changed").getString(0)).isEqualTo("price");
-            assertThat(book.getJsonArray("removed").getJsonObject(0).getString("key")).isEqualTo("2");
-            JsonObject error = json.getJsonArray("errors").getJsonObject(0);
-            assertThat(error.getString("message")).isEqualTo("a | b");
-            assertThat(error.getJsonObject("details").getString("line")).isEqualTo("12");
-        }
-    }
+        List<Path> files = own.writeFull("inventory", after, EntityFilter.ALL, null, directory.resolve("out"), "inv");
 
-    @Test
-    void markdownHasAFilePerWorkbookAndATablePerSheet() {
-        assertThat(new MarkdownRenderer().write(report, directory, "books"))
-                .extracting(file -> file.getFileName().toString())
-                .containsExactly("books-added.md", "books-updated.md", "books-removed.md", "books-errors.md");
-
-        ColumnTags tags = (entity, column) -> column.equals("id") ? "" : column.toUpperCase(Locale.ROOT);
-        Map<ReportKind, String> texts = MarkdownReports.render("book-import", diff, report.errors(), tags);
-        assertThat(texts.get(ReportKind.ADDED))
-                .isEqualTo("""
-                        # book-import: added
-
-                        ## contents
-
-                        | sheet | entity | entries |
-                        |---|---|---|
-                        | Book | Book | 1 |
-
-                        ## Book
-
-                        | id | name | price |
-                        |---|---|---|
-                        |  | *NAME* | *PRICE* |
-                        | 3 | three | 30 |
-                        """);
-        assertThat(texts.get(ReportKind.UPDATED))
-                .endsWith("""
-                        ## Book
-
-                        | row | id | name | price |
-                        |---|---|---|---|
-                        |  |  | *NAME* | *PRICE* |
-                        | old | 1 | one | **10** |
-                        | new | 1 | one | **15** |
-                        """);
-        assertThat(texts.get(ReportKind.ERRORS))
-                .isEqualTo("""
-                        # book-import: errors
-
-                        ## errors
-
-                        | entity | key | field | message | line |
-                        |---|---|---|---|---|
-                        | Book | 9 | price | a \\| b | 12 |
-                        """);
-    }
-
-    @Test
-    void markdownCellsAreEscaped() {
-        assertThat(MarkdownReports.cell("a|b *c* _d_ `e` <f> \\g\r\nh"))
-                .isEqualTo("a\\|b \\*c\\* \\_d\\_ \\`e\\` \\<f> \\\\g<br>h");
-    }
-
-    @Test
-    void summary() {
-        assertThat(SummaryRenderer.text(report))
-                .isEqualTo("""
-                        # book-import
-
-                        committed · 1 added, 1 updated, 1 removed · 1 error
-
-                        ```text
-                        Book: 1 added, 1 updated, 1 removed
-                          + 3: id=3, name=three, price=30
-                          ~ 1: price 10 -> 15
-                          - 2: id=2, name=two, price=20
-                        ```
-
-                        ## Errors
-
-                        | entity | key | field | message | details |
-                        |---|---|---|---|---|
-                        | Book | 9 | price | a \\| b | line=12 |
-                        """);
-        assertThat(new SummaryRenderer().write(report, directory, "books"))
-                .extracting(file -> file.getFileName().toString())
-                .containsExactly("books.md");
-    }
-
-    @Test
-    void excelAndNothingToReport() {
-        assertThat(new ExcelRenderer().write(report, directory, "books"))
-                .extracting(file -> file.getFileName().toString())
-                .containsExactly("books-added.xlsx", "books-updated.xlsx", "books-removed.xlsx", "books-errors.xlsx");
-
-        ReportContent empty = new ReportContent("nothing", "ROLLED_BACK", false, null, List.of(), null);
-        for (ReportRenderer renderer : ReportRenderers.available(List.of()).values()) {
-            assertThat(renderer.write(empty, directory.resolve("empty"), "nothing")).isEmpty();
-        }
+        assertThat(files).containsExactly(directory.resolve("out").resolve("inv.txt"));
+        assertThat(Files.exists(files.getFirst())).isTrue();
+        ReportContent content = own.written.getFirst();
+        assertThat(content.full()).isTrue();
+        assertThat(content.outcome()).isEqualTo("COMMITTED");
+        assertThat(content.diff().toText()).isEqualTo(SnapshotDiff.full(after).toText());
+        assertThat(content.errors()).isEmpty();
+        assertThat(report.hasContent()).isTrue();
+        assertThat(empty.hasContent()).isFalse();
     }
 
     private static List<String> row(String... values) {

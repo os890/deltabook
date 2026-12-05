@@ -18,9 +18,9 @@ package org.os890.deltabook.render;
 import java.util.List;
 import java.util.Objects;
 
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
-import org.os890.deltabook.excel.ColumnTags;
 
 /**
  * What a renderer writes: the report of a business flow, a full report or a comparison.

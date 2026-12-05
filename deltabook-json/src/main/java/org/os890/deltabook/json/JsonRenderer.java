@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.render;
+package org.os890.deltabook.json;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -27,6 +27,8 @@ import org.os890.deltabook.core.EntityDiff;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.Row;
 import org.os890.deltabook.core.UpdatedRow;
+import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportRenderer;
 
 /**
  * One JSON document ({@value #NAME}, {@code <base>.json}): the report's {@code name}, {@code outcome} and {@code full};
@@ -49,7 +51,7 @@ public class JsonRenderer implements ReportRenderer {
         if (!report.hasContent()) {
             return List.of();
         }
-        return List.of(Files.write(directory, baseName + ".json", out -> {
+        return List.of(ReportRenderer.writeFile(directory, baseName + ".json", out -> {
             // created when writing: without a JSON-P implementation only this format fails, not its loading
             JsonGeneratorFactory generators = Json.createGeneratorFactory(Map.of(JsonGenerator.PRETTY_PRINTING, true));
             try (JsonGenerator json = generators.createGenerator(out, java.nio.charset.StandardCharsets.UTF_8)) {

@@ -45,9 +45,10 @@ import org.os890.deltabook.core.EntityDiff;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotFilter;
-import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.excel.ExcelReports;
 import org.os890.deltabook.tests.broken.BrokenPersistence;
 import org.os890.deltabook.tests.broken.Shouting;
 import org.os890.deltabook.tests.flow.BookData;
@@ -106,7 +107,7 @@ public abstract class ChangeReportingScenarios {
         assertThat(report.kinds()).containsExactly(ReportKind.ADDED);
         assertThat(report.diff().orElseThrow().counts())
                 .containsExactly(new SnapshotDiff.Counts("Genre", 2, 0, 0), new SnapshotDiff.Counts("Book", 3, 0, 0));
-        try (Workbook workbook = read(report.workbooks().get(ReportKind.ADDED))) {
+        try (Workbook workbook = read(ExcelReports.render(report.content()).get(ReportKind.ADDED))) {
             assertThat(cells(workbook.getSheet("contents")))
                     .containsExactly(
                             List.of("sheet", "entity", "entries"),
@@ -144,7 +145,7 @@ public abstract class ChangeReportingScenarios {
             assertThat(row.changedColumns()).containsExactly(2);
         });
         assertThat(report.diff().orElseThrow().entity("Genre").orElseThrow().isEmpty()).isTrue();
-        try (Workbook workbook = read(report.workbooks().get(ReportKind.UPDATED))) {
+        try (Workbook workbook = read(ExcelReports.render(report.content()).get(ReportKind.UPDATED))) {
             Sheet sheet = workbook.getSheet("Book");
             assertThat(cells(sheet))
                     .containsExactly(
@@ -208,7 +209,7 @@ public abstract class ChangeReportingScenarios {
         ChangeReport first = single();
         assertThat(first.kinds(genres)).containsExactly(ReportKind.ADDED);
         assertThat(first).diff(genres).hasCounts("Genre", 2, 0, 0);
-        try (Workbook workbook = read(first.workbooks(genres).get(ReportKind.ADDED))) {
+        try (Workbook workbook = read(ExcelReports.render(first.content(genres)).get(ReportKind.ADDED))) {
             List<String> sheets = new ArrayList<>();
             workbook.forEach(sheet -> sheets.add(sheet.getSheetName()));
             assertThat(sheets).containsExactly("contents", "Genre");
@@ -321,7 +322,7 @@ public abstract class ChangeReportingScenarios {
                         .on("Book", 2L)
                         .at("price")
                         .with("delivered", "-5"));
-        try (Workbook workbook = read(report.workbooks().get(ReportKind.ERRORS))) {
+        try (Workbook workbook = read(ExcelReports.render(report.content()).get(ReportKind.ERRORS))) {
             assertThat(cells(workbook.getSheet("errors")))
                     .containsExactly(
                             List.of("entity", "key", "field", "message", "delivered"),
@@ -337,7 +338,7 @@ public abstract class ChangeReportingScenarios {
         ChangeReport report = single();
         assertThat(report.isCommitted()).isTrue();
         assertThat(report.kinds()).containsExactly(ReportKind.ADDED, ReportKind.ERRORS);
-        assertThat(report.workbooks()).containsOnlyKeys(ReportKind.ADDED, ReportKind.ERRORS);
+        assertThat(ExcelReports.render(report.content())).containsOnlyKeys(ReportKind.ADDED, ReportKind.ERRORS);
     }
 
     @Test

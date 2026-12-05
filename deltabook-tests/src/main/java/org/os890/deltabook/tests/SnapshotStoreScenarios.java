@@ -37,10 +37,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.cdi.ChangeReporting;
 import org.os890.deltabook.core.EntityFilter;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.SnapshotFilter;
 import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.core.store.JsonFileSnapshotStore;
-import org.os890.deltabook.excel.ReportKind;
 import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.BookImport;
 import org.os890.deltabook.tests.flow.ImportFailedException;
@@ -49,8 +49,8 @@ import org.os890.deltabook.tests.infra.Database;
 import org.os890.deltabook.tests.model.Book;
 import org.os890.deltabook.tests.store.JdbcSnapshotStore;
 import org.os890.deltabook.tests.store.RecordingSnapshotStore;
-import org.os890.deltabook.tests.store.TextRenderer;
 import org.os890.deltabook.tests.store.TestConfig;
+import org.os890.deltabook.tests.store.TextRenderer;
 
 /**
  * The snapshot stores, chosen by MicroProfile Config ({@code deltabook.snapshot.storage}): the built-in file store, a

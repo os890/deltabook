@@ -33,9 +33,11 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.core.Column;
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.Key;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.Snapshot;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotTable;

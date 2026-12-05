@@ -40,9 +40,12 @@
     <modules>
         <module>deltabook-api</module>
         <module>deltabook-core</module>
-        <module>deltabook-excel</module>
         <module>deltabook-render</module>
+        <module>deltabook-excel</module>
+        <module>deltabook-json</module>
+        <module>deltabook-markdown</module>
         <module>deltabook-cdi</module>
+        <module>deltabook-all</module>
         <module>deltabook-assertj</module>
         <module>deltabook-tests</module>
         <module>deltabook-tests-weld</module>
@@ -117,17 +120,32 @@
             </dependency>
             <dependency>
                 <groupId>org.os890.deltabook</groupId>
-                <artifactId>deltabook-excel</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.os890.deltabook</groupId>
                 <artifactId>deltabook-render</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-excel</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-json</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-markdown</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
                 <artifactId>deltabook-cdi</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.os890.deltabook</groupId>
+                <artifactId>deltabook-all</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import jakarta.persistence.EntityManager;
 
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.ReportError;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotFilter;
@@ -29,7 +30,6 @@ import org.os890.deltabook.core.SnapshotSource;
 import org.os890.deltabook.core.Snapshots;
 import org.os890.deltabook.core.spi.SnapshotStore;
 import org.os890.deltabook.core.spi.StoreSettings;
-import org.os890.deltabook.excel.ColumnTags;
 
 /**
  * The changes of one business flow inside one transaction: the snapshot before is taken when the capture starts

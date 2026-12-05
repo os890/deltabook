@@ -27,12 +27,16 @@
 
     <artifactId>deltabook-excel</artifactId>
     <name>deltabook :: Excel</name>
-    <description>Excel reports (Apache POI, streaming) of a diff and of the reported errors.</description>
+    <description>The format excel: workbooks (Apache POI, streaming) of a diff and of the reported errors.</description>
 
     <dependencies>
         <dependency>
             <groupId>org.os890.deltabook</groupId>
             <artifactId>deltabook-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.os890.deltabook</groupId>
+            <artifactId>deltabook-render</artifactId>
         </dependency>
         <dependency>
             <groupId>org.apache.poi</groupId>

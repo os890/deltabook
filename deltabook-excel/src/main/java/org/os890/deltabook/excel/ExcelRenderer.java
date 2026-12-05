@@ -13,14 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.render;
+package org.os890.deltabook.excel;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.os890.deltabook.excel.ExcelReports;
-import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.core.ColumnTags;
+import org.os890.deltabook.core.EntityFilter;
+import org.os890.deltabook.core.ReportKind;
+import org.os890.deltabook.core.SnapshotSource;
+import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportRenderer;
 
 /** The workbooks ({@value #NAME}): {@code <base>-added.xlsx}, {@code -updated}, {@code -removed}, {@code -errors}. */
 public class ExcelRenderer implements ReportRenderer {
@@ -37,11 +41,27 @@ public class ExcelRenderer implements ReportRenderer {
     public List<Path> write(ReportContent report, Path directory, String baseName) {
         List<Path> files = new ArrayList<>();
         for (ReportKind kind : ReportKind.values()) {
-            if (ExcelReports.hasContent(kind, report.diff(), report.errors())) {
-                files.add(Files.write(directory, baseName + "-" + kind.id() + ".xlsx", out ->
+            if (kind.hasContent(report.diff(), report.errors())) {
+                files.add(ReportRenderer.writeFile(directory, baseName + "-" + kind.id() + ".xlsx", out ->
                         ExcelReports.write(kind, report.diff(), report.errors(), report.tags(), out)));
             }
         }
         return files;
+    }
+
+    /** Streamed from the snapshot's tables ({@link ExcelReports#writeFull}): memory stays low. */
+    @Override
+    public List<Path> writeFull(
+            String name,
+            SnapshotSource snapshot,
+            EntityFilter filter,
+            ColumnTags tags,
+            Path directory,
+            String baseName) {
+        if (!ExcelReports.hasEntries(snapshot, filter)) {
+            return List.of();
+        }
+        return List.of(ReportRenderer.writeFile(directory, baseName + "-" + ReportKind.ADDED.id() + ".xlsx", out ->
+                ExcelReports.writeFull(snapshot, filter, tags, out)));
     }
 }

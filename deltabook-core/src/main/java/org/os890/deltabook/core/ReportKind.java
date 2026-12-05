@@ -13,11 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.os890.deltabook.excel;
+package org.os890.deltabook.core;
 
+import java.util.List;
 import java.util.Locale;
 
-/** The kinds of reports, one workbook each. */
+/** The kinds of reports: one workbook, or one file, each in every format. */
 public enum ReportKind {
 
     /** Entries only in the snapshot after. */
@@ -35,5 +36,20 @@ public enum ReportKind {
     /** The lower-case name, e.g. for file names ({@code added}). */
     public String id() {
         return name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Whether the report of this kind has entries: added, updated or removed ones of the diff (none without a diff),
+     * errors of the errors.
+     *
+     * @param diff the diff, or {@code null} (e.g. after a rollback)
+     */
+    public boolean hasContent(SnapshotDiff diff, List<ReportError> errors) {
+        return switch (this) {
+            case ADDED -> diff != null && diff.hasAdded();
+            case UPDATED -> diff != null && diff.hasUpdated();
+            case REMOVED -> diff != null && diff.hasRemoved();
+            case ERRORS -> !errors.isEmpty();
+        };
     }
 }

@@ -37,14 +37,17 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 
 import org.os890.deltabook.core.Column;
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityDiff;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.ReportError;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.core.RowCursor;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotSource;
 import org.os890.deltabook.core.TableSource;
 import org.os890.deltabook.core.UpdatedRow;
+import org.os890.deltabook.render.ReportContent;
 
 /**
  * Writes the reports with POI's streaming workbook ({@value #WINDOW} rows per sheet in memory, the rest in a temporary
@@ -69,9 +72,19 @@ public final class ExcelReports {
 
     private ExcelReports() {}
 
+    /** Every workbook of the content that has entries, e.g. of a {@code ChangeReport}'s {@code content()}. */
+    public static Map<ReportKind, byte[]> render(ReportContent report) {
+        return render(report.diff(), report.errors(), report.tags());
+    }
+
+    /** Writes one workbook of the content (also an empty one); the stream is not closed. */
+    public static void write(ReportKind kind, ReportContent report, OutputStream out) {
+        write(kind, report.diff(), report.errors(), report.tags(), out);
+    }
+
     /**
-     * Every report that has entries: added, updated and removed of the diff (none without a diff), errors of the
-     * errors.
+     * Every report that has entries ({@link ReportKind#hasContent}): added, updated and removed of the diff (none
+     * without a diff), errors of the errors.
      *
      * @param diff the diff, or {@code null} (e.g. after a rollback)
      * @param tags the second header row, or {@code null} for none
@@ -79,23 +92,13 @@ public final class ExcelReports {
     public static Map<ReportKind, byte[]> render(SnapshotDiff diff, List<ReportError> errors, ColumnTags tags) {
         Map<ReportKind, byte[]> reports = new EnumMap<>(ReportKind.class);
         for (ReportKind kind : ReportKind.values()) {
-            if (hasContent(kind, diff, errors)) {
+            if (kind.hasContent(diff, errors)) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 write(kind, diff, errors, tags, out);
                 reports.put(kind, out.toByteArray());
             }
         }
         return reports;
-    }
-
-    /** Whether the report of the kind would have entries. */
-    public static boolean hasContent(ReportKind kind, SnapshotDiff diff, List<ReportError> errors) {
-        return switch (kind) {
-            case ADDED -> diff != null && diff.hasAdded();
-            case UPDATED -> diff != null && diff.hasUpdated();
-            case REMOVED -> diff != null && diff.hasRemoved();
-            case ERRORS -> !errors.isEmpty();
-        };
     }
 
     /**

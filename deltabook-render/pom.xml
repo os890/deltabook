@@ -28,29 +28,13 @@
     <artifactId>deltabook-render</artifactId>
     <name>deltabook :: Render</name>
     <description>
-        The report renderer SPI and the built-in formats: excel (the workbooks), json and markdown.
+        The report renderer SPI; the formats are modules of their own: deltabook-excel, -json and -markdown.
     </description>
 
     <dependencies>
         <dependency>
             <groupId>org.os890.deltabook</groupId>
             <artifactId>deltabook-core</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.os890.deltabook</groupId>
-            <artifactId>deltabook-excel</artifactId>
-        </dependency>
-        <!-- the json format: an implementation is needed at runtime then -->
-        <dependency>
-            <groupId>jakarta.json</groupId>
-            <artifactId>jakarta.json-api</artifactId>
-            <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.parsson</groupId>
-            <artifactId>parsson</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

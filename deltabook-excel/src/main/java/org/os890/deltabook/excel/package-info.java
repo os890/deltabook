@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 /**
- * Excel reports (Apache POI, streaming): {@link org.os890.deltabook.excel.ReportKind#ADDED added}, {@link
- * org.os890.deltabook.excel.ReportKind#UPDATED updated} and {@link
- * org.os890.deltabook.excel.ReportKind#REMOVED removed} entries of a {@link org.os890.deltabook.core.SnapshotDiff},
- * and the {@link
- * org.os890.deltabook.excel.ReportKind#ERRORS errors} the business code reported. Every cell is text, so long numbers
- * and canonical values stay exact.
+ * The format {@code excel}: workbooks (Apache POI, streaming) of the {@link
+ * org.os890.deltabook.core.ReportKind#ADDED added}, {@link org.os890.deltabook.core.ReportKind#UPDATED updated} and
+ * {@link org.os890.deltabook.core.ReportKind#REMOVED removed} entries of a {@link
+ * org.os890.deltabook.core.SnapshotDiff}, and of the {@link org.os890.deltabook.core.ReportKind#ERRORS errors} the
+ * business code reported ({@link org.os890.deltabook.excel.ExcelReports}, the renderer {@link
+ * org.os890.deltabook.excel.ExcelRenderer}). Every cell is text, so long numbers and canonical values stay exact.
  */
 package org.os890.deltabook.excel;

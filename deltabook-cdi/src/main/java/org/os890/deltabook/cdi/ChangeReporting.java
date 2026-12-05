@@ -16,6 +16,8 @@
 package org.os890.deltabook.cdi;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,7 @@ import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.transaction.Status;
 import jakarta.transaction.TransactionSynchronizationRegistry;
 
+import org.os890.deltabook.core.ColumnTags;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.core.SnapshotFilter;
@@ -42,10 +45,8 @@ import org.os890.deltabook.core.Snapshots;
 import org.os890.deltabook.core.spi.SnapshotStore;
 import org.os890.deltabook.core.spi.SnapshotStores;
 import org.os890.deltabook.core.spi.StoreSettings;
-import org.os890.deltabook.excel.ColumnTags;
-import org.os890.deltabook.excel.ExcelReports;
-import org.os890.deltabook.excel.ReportKind;
 import org.os890.deltabook.render.ReportRenderer;
+import org.os890.deltabook.render.ReportRenderers;
 
 /**
  * Starts the {@link ChangeCapture}s of business flows, with the spec APIs only (JPA, JTA, CDI). The snapshot model of a
@@ -197,16 +198,34 @@ public class ChangeReporting {
     }
 
     /**
-     * Writes the full report as {@code <name>-added.xlsx} (if there are entries) straight from the snapshot, as a
-     * stream: no diff in memory, and with the {@code file} store (or another store that keeps its rows outside of the
-     * heap) only a chunk of entries in memory, however large the database. The tables the entity filter excludes are
-     * not read.
-     *
-     * @return the written file, or none
+     * Writes the full report in the formats of the configuration entry {@value ChangeReport#FORMATS} (default: {@code
+     * excel}); see {@link #writeFullReport(EntityManager, String, Path, SnapshotFilter, EntityFilter, String...)}.
      */
     public List<Path> writeFullReport(
             EntityManager entityManager, String name, Path directory, SnapshotFilter filter, EntityFilter entities) {
+        return writeFullReport(entityManager, name, directory, filter, entities, ChangeReport.configuredFormats());
+    }
+
+    /**
+     * Writes the full report in the given formats (if there are entries, e.g. {@code <name>-added.xlsx}) straight from
+     * the snapshot: {@code excel} and {@code markdown} stream it, no diff in memory, and with the {@code file} store
+     * (or another store that keeps its rows outside of the heap) only a chunk of entries in memory, however large the
+     * database; other formats build the diff in memory. The tables the entity filter excludes are not read.
+     *
+     * @return the written files, in the order of the formats; none without entries
+     * @throws IllegalArgumentException for an unknown format
+     */
+    public List<Path> writeFullReport(
+            EntityManager entityManager,
+            String name,
+            Path directory,
+            SnapshotFilter filter,
+            EntityFilter entities,
+            String... formats) {
         Objects.requireNonNull(name, "name");
+        List<ReportRenderer> chosen = Arrays.stream(formats)
+                .map(format -> ReportRenderers.named(format, renderers))
+                .toList();
         StoreSettings settings = DeltabookConfig.settings();
         try (SnapshotSource snapshot = Snapshots.take(
                 entityManager,
@@ -214,17 +233,12 @@ public class ChangeReporting {
                 filter.and(SnapshotFilter.tables(entities)),
                 SnapshotStores.chosen(settings, stores),
                 settings)) {
-            if (!ExcelReports.hasEntries(snapshot, entities)) {
-                return List.of();
+            List<Path> files = new ArrayList<>();
+            for (ReportRenderer renderer : chosen) {
+                files.addAll(renderer.writeFull(
+                        name, snapshot, entities, columnTags(), directory, ChangeReport.fileName(name)));
             }
-            java.nio.file.Files.createDirectories(directory);
-            Path file = directory.resolve(ChangeReport.fileName(name) + "-" + ReportKind.ADDED.id() + ".xlsx");
-            try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(file)) {
-                ExcelReports.writeFull(snapshot, entities, columnTags(), out);
-            }
-            return List.of(file);
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
+            return files;
         }
     }
 

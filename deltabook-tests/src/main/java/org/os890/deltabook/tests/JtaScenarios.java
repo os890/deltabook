@@ -29,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.os890.deltabook.cdi.ChangeReport;
-import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.core.ReportKind;
 import org.os890.deltabook.tests.flow.BookData;
 import org.os890.deltabook.tests.flow.ImportFailedException;
 import org.os890.deltabook.tests.flow.ReportCollector;
