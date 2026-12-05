@@ -92,10 +92,15 @@ em;`. In CDI SE with a resource-local transaction, the application also signals 
 
 ## Use cases
 
+Each use case starts with what it is for, followed by its variants. A variant has a bold label and a listing with
+only the code it needs, so a listing can be copied as it is; the bullets after it explain it. Variants are
+alternatives unless they say otherwise.
+
 ### 1. The changes of a business flow
 
-A capture takes a snapshot of every `@Reported` entity when it starts, and a second one when it is closed (inside the
-transaction). After the transaction completed, a `ChangeReport` event is fired:
+The code is the [quick start](#quick-start). A capture takes a snapshot of every `@Reported` entity when it starts,
+and a second one when it is closed (inside the transaction). After the transaction completed, a `ChangeReport` event
+is fired:
 
 | Outcome | Reports |
 |---|---|
@@ -113,81 +118,117 @@ is removed, and one in both with different values is updated.
 
 ### 2. Business errors and rollbacks
 
-The business code adds errors to the capture. They become the errors report, also after a rollback:
+The business code reports errors to the capture. They become the errors report, also after a rollback.
+
+**Report an error, and roll back if there were any:**
 
 ```java
-@Transactional
-public void importBooks(List<BookData> books) {
-    try (ChangeCapture capture = reporting.capture("book-import")) {
-        for (BookData data : books) {
-            if (data.price().signum() < 0) {
-                capture.addError(ReportError.of("the price must not be negative")
-                        .on("Book", data.id())          // entity and key
-                        .at("price")                    // attribute
-                        .with("line", data.line()));    // any further columns
-                continue;
-            }
-            // ...
+try (ChangeCapture capture = reporting.capture("book-import")) {
+    for (BookData data : books) {
+        if (data.price().signum() < 0) {
+            capture.addError(ReportError.of("the price must not be negative")
+                    .on("Book", data.id())          // entity and key
+                    .at("price")                    // attribute
+                    .with("line", data.line()));    // any further columns
         }
-        if (capture.hasErrors()) {
-            throw new ImportFailed();                   // rollback: the errors report only
-        }
+    }
+    if (capture.hasErrors()) {
+        throw new ImportFailed();                   // rollback: the errors report only
     }
 }
 ```
 
-On a commit, the errors report comes with the diff reports. After a rollback there is no diff, only the errors. If
-the transaction is already marked for rollback when the capture is closed, no "after" snapshot is taken.
+- **On a commit** the errors report comes with the diff reports. **After a rollback** there is no diff, only the
+  errors.
+- **Marked for rollback:** if the transaction is already marked for rollback when the capture is closed, no "after"
+  snapshot is taken.
 
 ### 3. Shaping the report
 
-Everything below is optional:
+Without any annotation but the entity's `@Reported`, the report has one sheet per entity and one column per basic
+attribute, in declaration order:
+- **Embedded values** are flattened (`validity.from`, `validity.to`).
+- **To-one references** show the referenced entry's key.
+- **`@Version`** attributes and collections are no columns.
+- **Subclasses** without their own `@Reported` are part of their superclass's table; with their own, they have a
+  table of their own.
+
+Each variant below changes one thing; combine them as needed.
+
+**A business key instead of the `@Id`:**
 
 ```java
 @Entity
-@Reported(order = 1)                       // the sheet's position; name = the JPA entity name, or @Reported(name = …)
+@Reported
 public class Product {
-    @Id @GeneratedValue Long id;           // no column: the entity has a @ReportKey
-    @ReportKey String sku;                 // the key in the reports (several: a composite key)
+    @Id @GeneratedValue Long id;   // no column: the entity has a @ReportKey
+    @ReportKey String sku;         // the key in the reports
     String name;
-    @Reported(name = "Preis", order = 1, converter = Euro.class, nullText = "no price")
-    BigDecimal price;                      // column name, position, text, text of null
-    @ManyToOne Category category;          // a reference shows the referenced entry's key
-    @Embedded Validity validity;           // flattened: validity.from, validity.to
-    @Reported @ElementCollection Set<String> tags;   // a collection: one column [a, b], only with @Reported
-    @Version long version;                 // never a column
-    @NotReported Instant lastImported;     // excluded: would make every entry "updated"
 }
 ```
 
-- **Key:** `@ReportKey` (a business key) instead of the `@Id`: an entry deleted and inserted again with the same
-  business key is updated, not removed and added. Keys may be references (an entry keyed by its two ends).
-- **Columns:** basic attributes, embedded values (flattened) and to-one references, in declaration order. `@Version`
-  and `@NotReported` attributes are no columns; collections only with `@Reported` (see below).
-- **Collections** (`@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter): one column
-  with the elements' texts, `[a, b]`; `[]` when empty.
-  - **Order:** the elements are sorted, so the order a database returns doesn't count as a change. A `List` with
-    `@OrderColumn` keeps its order, so reordering it is a change.
-  - **Element texts:** basic elements use the attribute's converter (checked against the element type), else the
-    entity's, else the default. Entities are their key, embeddables their attributes' texts, joined by `|`; with a
-    converter either is one text.
-  - **Not supported:** maps, collections inside embeddables, and collections as `@ReportKey`; they fail at startup.
-- **Column name and order** (`@Reported(name, order)` on an attribute): the ordered columns come first, the others
-  follow in declaration order. The order is scoped to the entity class, and key columns stay in front.
-- **Texts:** a [converter](#converters) decides an attribute's text, and with it what counts as equal;
-  [`nullText`](#null-text) the text of `null` (`-` by default).
-- **A second header row:** an optional `ColumnTags` bean adds one to the diff reports, e.g. the column names of an
-  import format.
-- **Subclasses:** a subclass without its own `@Reported` is part of its superclass's table; with its own, it has a
-  table of its own.
+- An entry deleted and inserted again with the same business key is updated, not removed and added.
+- Several `@ReportKey` attributes form a composite key. Keys may be references (an entry keyed by its two ends).
+
+**A column's name and position:**
+
+```java
+@Reported(name = "price (EUR)", order = 1)
+BigDecimal price;
+```
+
+- The ordered columns come first, the others follow in declaration order. The order is scoped to the entity class,
+  and key columns stay in front.
+- The same on the class, `@Reported(name = "Products", order = 1)`, names the sheet and sets its position.
+
+**A column's text:**
+
+```java
+@Reported(converter = Euro.class, nullText = "no price")
+BigDecimal price;
+```
+
+- A [converter](#converters) decides the text, and with it what counts as equal; [`nullText`](#null-text) is the
+  text of `null` (`-` by default).
+
+**Leaving an attribute out:**
+
+```java
+@NotReported
+Instant lastImported;   // would make every entry "updated"
+```
+
+**A collection as a column:**
+
+```java
+@Reported
+@ElementCollection
+Set<String> tags;       // one column: [a, b]
+```
+
+- **Where:** `@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter. Without it a
+  collection is no column.
+- **Order:** the elements are sorted, so the order a database returns doesn't count as a change. A `List` with
+  `@OrderColumn` keeps its order, so reordering it is a change. `[]` when empty.
+- **Element texts:** basic elements use the attribute's converter (checked against the element type), else the
+  entity's, else the default. Entities are their key, embeddables their attributes' texts, joined by `|`; with a
+  converter either is one text.
+- **Not supported:** maps, collections inside embeddables, and collections as `@ReportKey`; they fail at startup.
+
+**A second header row:** an optional `ColumnTags` bean adds one to the diff reports, e.g. the column names of an
+import format.
 
 ### 4. Reading less
 
-A `SnapshotFilter` restricts what both snapshots of a capture read:
+A `SnapshotFilter` restricts what both snapshots of a capture read.
+
+**Only the books of one genre:**
 
 ```java
 reporting.capture("import-A", SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A")));
 ```
+
+Other filters, passed the same way:
 
 | Filter | Effect |
 |---|---|
@@ -195,8 +236,8 @@ reporting.capture("import-A", SnapshotFilter.where(Book.class, "e.genre.code = :
 | `SnapshotFilter.where(Book.class, "e.genre.code = :code", Map.of("code", "A"))` | a JPQL condition (alias `e`), applied by the database |
 | `SnapshotFilter.where(Book.class, (cb, b) -> cb.equal(b.get(Book_.genre).get(Genre_.code), "A"))` | the same, typesafe with JPA Criteria |
 | `SnapshotFilter.of(Book.class, b -> b.getGenre().getCode().equals("A"))` | a Java callback per entity |
+| `first.and(second)` | both |
 
-Filters combine with `and(...)`:
 - **Query restrictions** (`where`): only matching rows are read. A restriction of an entity also applies to the tables
   of its reported subclasses. The restrictions of one table must be all JPQL or all Criteria. A restriction that
   matches no table fails instead of being ignored.
@@ -206,21 +247,21 @@ Filters combine with `and(...)`:
 
 ### 5. Several reports from one capture
 
-An `EntityFilter` narrows a diff to entities, referenced by their classes rather than by names, e.g. one report per
-team:
+An `EntityFilter` narrows a diff to entities, referenced by their classes rather than by names.
+
+**One report per team:**
 
 ```java
-EntityFilter books = EntityFilter.of(Book.class, Genre.class);   // or EntityFilter.excluding(AuditEntry.class)
-
 void write(@Observes ChangeReport report) {
-    report.writeTo(dir, "books", books);    // books-added.xlsx, … (the errors report is never filtered)
-    report.writeTo(dir, "audit", EntityFilter.of(AuditEntry.class));
+    report.writeTo(dir, "books", EntityFilter.of(Book.class, Genre.class));   // books-added.xlsx, …
+    report.writeTo(dir, "audit", EntityFilter.of(AuditEntry.class));          // audit-added.xlsx, …
 }
 ```
 
-Also `report.diff(filter)`, `report.kinds(filter)`, `report.workbooks(filter)`, `write(kind, filter, out)`; in core
-`SnapshotDiff.of(before, after, filter)` (other tables aren't read at all) and `diff.filter(filter)`.
-
+- **Excluding instead:** `EntityFilter.excluding(AuditEntry.class)`.
+- **Errors:** the errors report is never filtered; each call writes it.
+- **More:** `report.diff(filter)`, `report.kinds(filter)`, `report.workbooks(filter)`, `write(kind, filter, out)`; in
+  core `SnapshotDiff.of(before, after, filter)` (other tables aren't read at all) and `diff.filter(filter)`.
 - **Which table a class stands for:** the class itself if it has its own `@Reported`, otherwise its nearest reported
   superclass. A reported subclass has a table of its own and must be listed separately.
 - **Fails fast:** a class that isn't a reported entity is rejected when the filter is created.
@@ -232,58 +273,89 @@ Also `report.diff(filter)`, `report.kinds(filter)`, `report.workbooks(filter)`, 
 The same reports compared with an empty "before": everything in the database is added. Use it as an inventory, a
 baseline, or the first report of a new installation.
 
+**Everything:**
+
 ```java
-ChangeReport full = reporting.fullReport("inventory");                    // @Default EntityManager
-full.isFull();                       // true; COMMITTED, no errors, only ADDED
-full.writeTo(dir);                   // inventory-added.xlsx
-
-ChangeReport books = reporting.fullReport(em, "books", SnapshotFilter.tables(EntityFilter.of(Book.class)));
-
-// large databases: streamed from the snapshot store into the workbook, no diff in memory
-reporting.writeFullReport(em, "inventory", dir, SnapshotFilter.ALL, EntityFilter.of(Book.class));
+reporting.fullReport("inventory").writeTo(dir);   // inventory-added.xlsx
 ```
 
+**Some entities:**
+
+```java
+reporting.fullReport("books", SnapshotFilter.tables(EntityFilter.of(Book.class))).writeTo(dir);
+```
+
+**A large database, streamed into the workbook:**
+
+```java
+reporting.writeFullReport("inventory", dir, EntityFilter.ALL);
+```
+
+- **The report:** `isFull()` is true, the outcome `COMMITTED`, and there are only added entries and no errors.
 - **Transaction:** inside a transaction it also sees that transaction's changes. Outside one it reads the committed
   state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
-- **Streaming:** `writeFullReport` keeps memory at about one chunk with the [file store](#9-large-data-the-file-store-or-your-own-store),
-  or any store that keeps its rows outside the heap. Tables the `EntityFilter` excludes are not read at all.
+- **Streaming:** `writeFullReport` builds no diff in memory. With the
+  [file store](#9-large-data-the-file-store-or-your-own-store), or any store that keeps its rows outside the heap,
+  memory stays at about one chunk. Tables the `EntityFilter` excludes are not read at all.
+- **Another `EntityManager`** than the `@Default` one: `fullReport(em, name, filter)` and `writeFullReport(em, name,
+  dir, filter, entities)`.
 
 ### 7. Comparing with a saved snapshot
 
 Save a snapshot to one file and compare it later with the database, or compare two saved snapshots, e.g. of two
-months or two environments:
+months or two environments.
+
+**Save the current state:**
 
 ```java
-reporting.saveSnapshot(Path.of("2026-12.deltabook"));                  // now, @Default EntityManager
-ChangeReport since = reporting.compare("since-december", Path.of("2026-12.deltabook"));
-ChangeReport envs = reporting.compare("prod-vs-test", Path.of("prod.deltabook"), Path.of("test.deltabook"));
-since.writeTo(dir);                                                    // the usual reports
+reporting.saveSnapshot(Path.of("2026-12.deltabook"));
+```
+
+**Compare the database with it later:**
+
+```java
+reporting.compare("since-december", Path.of("2026-12.deltabook")).writeTo(dir);
+```
+
+**Compare two saved snapshots:**
+
+```java
+reporting.compare("prod-vs-test", Path.of("prod.deltabook"), Path.of("test.deltabook")).writeTo(dir);
+```
+
+**Without CDI:**
+
+```java
+Snapshots.save(Snapshots.take(entityManager, model), file);
+SnapshotDiff diff = SnapshotDiff.of(Snapshots.load(file), Snapshots.take(entityManager, model));
 ```
 
 - **The file:** a zip of a `manifest.json` (format, version, the tables with their columns and sizes) and one JSON
   file per table in the file store's format. Written and read as streams, so large snapshots stay out of memory.
   It needs a JSON-P implementation at runtime.
-- **Comparing with the database:** `compare(entityManager, name, saved, filter)` takes a snapshot now and compares.
-  Only the tables of that snapshot count, so a table the filter skips isn't reported as removed. Use the same
-  query restrictions when saving and comparing; otherwise entries outside one of the ranges show up as added or
-  removed.
+- **Comparing with the database** takes a snapshot now. Only the tables of the saved snapshot count, so a table a
+  filter skips isn't reported as removed. With a filter, `compare(entityManager, name, saved, filter)`; use the same
+  query restrictions when saving (`saveSnapshot(entityManager, file, filter)`), otherwise entries outside one of the
+  ranges show up as added or removed.
 - **Changed entities:** if an entity's columns changed since saving, comparing fails and names both column lists.
 - **Returned, not fired**, like the full report. The outcome is `COMMITTED` and there are no errors.
-- **Without CDI:** `Snapshots.save(snapshot, file)`, then later `SnapshotDiff.of(Snapshots.load(file), current)`.
 
 ### 8. Other report formats
 
-Next to the Excel workbooks, a report can be written as JSON or Markdown, or in a format of your own:
+Next to the Excel workbooks, a report can be written as JSON or Markdown, or in a format of your own.
+
+**For every report:**
 
 ```properties
 deltabook.report.formats=excel,json,markdown   # what writeTo(...) writes; default: excel
 ```
 
+**For one call:**
+
 ```java
-report.writeTo(dir);                                                     // the configured formats
-report.writeTo(dir, "books", EntityFilter.of(Book.class), "markdown");   // chosen formats
+report.writeTo(dir, "books", EntityFilter.ALL, "markdown");
 ```
 
 | Format | Files | Content |
@@ -294,15 +366,42 @@ report.writeTo(dir, "books", EntityFilter.of(Book.class), "markdown");   // chos
 
 Each format writes only when the report has something to report. JSON needs a JSON-P implementation at runtime.
 
-**Your own format** implements `org.os890.deltabook.render.ReportRenderer`. It has a `name()` (the value in
-`deltabook.report.formats`), and `write(content, directory, baseName)` writes its files. Register it through the
-`ServiceLoader` (`META-INF/services/org.os890.deltabook.render.ReportRenderer`) or as a CDI bean, which wins over a
-`ServiceLoader` renderer of the same name.
+**A format of your own:**
+
+```java
+public class TextRenderer implements ReportRenderer {
+
+    @Override
+    public String name() {
+        return "text"; // deltabook.report.formats=excel,text
+    }
+
+    @Override
+    public List<Path> write(ReportContent report, Path directory, String baseName) {
+        if (report.diff() == null || report.diff().isEmpty()) {
+            return List.of();
+        }
+        Path file = directory.resolve(baseName + ".txt");
+        try {
+            Files.createDirectories(directory);
+            Files.writeString(file, report.diff().toText());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return List.of(file);
+    }
+}
+```
+
+Register it through the `ServiceLoader` (`META-INF/services/org.os890.deltabook.render.ReportRenderer`) or as a CDI
+bean, which wins over a `ServiceLoader` renderer of the same name.
 
 ### 9. Large data: the file store or your own store
 
 By default both snapshots are kept in memory as text. For large tables, choose another store with one configuration
-entry (MicroProfile Config, or a system property):
+entry (MicroProfile Config, or a system property).
+
+**The file store:**
 
 ```properties
 deltabook.snapshot.storage=file
@@ -310,16 +409,15 @@ deltabook.snapshot.directory=/var/tmp/deltabook   # default: java.io.tmpdir
 deltabook.snapshot.chunk-rows=10000                # entries per sorted chunk
 ```
 
-**The file store** keeps memory low:
-- each table is sorted in chunks of at most `chunk-rows` entries (the only entries in memory);
-- the chunks are written as JSON with the Jakarta JSON Processing streaming API, then merged into one sorted JSON file
-  per table;
-- the diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
-  of two whole snapshots in memory;
-- the files are deleted right after the diff, after a rollback, and after a failure;
-- it needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
+- Each table is sorted in chunks of at most `chunk-rows` entries (the only entries in memory).
+- The chunks are written as JSON with the Jakarta JSON Processing streaming API, then merged into one sorted JSON file
+  per table.
+- The diff merges the files of the two snapshots as streams, so a capture needs about one chunk plus the diff instead
+  of two whole snapshots in memory.
+- The files are deleted right after the diff, after a rollback, and after a failure.
+- It needs a JSON-P implementation at runtime (e.g. Parsson; application servers include one).
 
-**Your own store**, e.g. in a database:
+**A store of your own, e.g. in a database:**
 
 ```java
 public class JdbcSnapshotStore implements SnapshotStore {
@@ -345,34 +443,53 @@ only the sorted keys in memory.
 ### 10. Testing business flows
 
 `deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
-`Assertions`, so one static import serves both:
+`Assertions`, so one static import serves both.
+
+**A committed flow:**
 
 ```java
-assertThat(report).isCommitted().hasNoErrors().hasKinds(ADDED, UPDATED, REMOVED)
-        .diff().hasText("""
-                Book: 1 added, 1 updated, 1 removed
-                  + 4: id=4, name=four, price=40, genre=B
-                  ~ 2: price 20 -> 25
-                  - 3: id=3, name=three, price=30, genre=B
-                """)
-        .entity("Book").updated("2").hasChange("price", "20", "25");
-assertThat(rolledBack).isRolledBack().hasErrors("the price must not be negative");
+assertThat(report).isCommitted().hasNoErrors().diff().hasText("""
+        Book: 1 added, 1 updated, 1 removed
+          + 4: id=4, name=four, price=40, genre=B
+          ~ 2: price 20 -> 25
+          - 3: id=3, name=three, price=30, genre=B
+        """);
+```
+
+**A single change:**
+
+```java
+assertThat(report).diff().entity("Book").updated("2").hasChange("price", "20", "25");
+```
+
+**A rolled-back flow:**
+
+```java
+assertThat(report).isRolledBack().hasErrors("the price must not be negative");
+```
+
+**Some entities, or a full report:**
+
+```java
 assertThat(report).diff(EntityFilter.of(Genre.class)).hasNoChanges();
 assertThat(inventory).isFull().diff().hasCounts("Book", 3, 0, 0);
 ```
 
-`hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs. Keys are
-given as their text, with key parts joined by `|`.
+- `hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs.
+- Keys are given as their text, with key parts joined by `|`.
+- More: `hasKinds(ADDED, UPDATED, REMOVED)`, `hasCounts`, `added(key)`, `removed(key)` and the row assertions.
 
 ### 11. Without CDI
 
-`deltabook-core` and `deltabook-excel` work on their own, with any JPA provider:
+`deltabook-core` and `deltabook-excel` work on their own, with any JPA provider.
+
+**A resource-local flow:**
 
 ```java
 SnapshotModel model = SnapshotModel.of(entityManagerFactory.getMetamodel());   // once per persistence unit
 
 entityManager.getTransaction().begin();
-Snapshot before = Snapshots.take(entityManager, model);              // or with a SnapshotFilter
+Snapshot before = Snapshots.take(entityManager, model);
 // ... business logic ...
 Snapshot after = Snapshots.take(entityManager, model);
 entityManager.getTransaction().commit();
@@ -381,27 +498,33 @@ SnapshotDiff diff = SnapshotDiff.of(before, after);
 Map<ReportKind, byte[]> workbooks = ExcelReports.render(diff, List.of(), null);   // errors, column tags
 ```
 
-With another store: `Snapshots.take(em, model, filter, store, settings)`, e.g. with
-`SnapshotStores.chosen(StoreSettings.systemProperties(), List.of())`. Close such a snapshot to release its data.
+- **A filter:** `Snapshots.take(entityManager, model, filter)`.
+- **Another store:** `Snapshots.take(entityManager, model, filter, store, settings)`, e.g. with
+  `SnapshotStores.chosen(StoreSettings.systemProperties(), List.of())`. Close such a snapshot to release its data.
 
 ### 12. Resource-local or JTA
 
-deltabook takes the transaction type from the persistence unit (`EntityManagerFactory.getTransactionType()`):
+deltabook takes the transaction type from the persistence unit (`EntityManagerFactory.getTransactionType()`).
 
-- **JTA** (an application server, or a JTA transaction manager in CDI SE): the report follows the transaction by
-  itself, through the `TransactionSynchronizationRegistry`. It is taken from a CDI bean, or else from JNDI
-  (`java:comp/TransactionSynchronizationRegistry`).
-- **Resource-local** (typical for CDI SE): JPA has no completion callback, so the application signals the completion:
+**JTA** (an application server, or a JTA transaction manager in CDI SE): nothing to do. The report follows the
+transaction by itself, through the `TransactionSynchronizationRegistry`. It is taken from a CDI bean, or else from
+JNDI (`java:comp/TransactionSynchronizationRegistry`).
 
-  ```java
-  reporting.commit(entityManager);              // instead of entityManager.getTransaction().commit()
-  reporting.rollback(entityManager);            // instead of …rollback()
-  reporting.completed(entityManager, committed); // or after the application's own commit or rollback
-  ```
+**Resource-local, deltabook commits or rolls back:**
 
-  Without that signal a resource-local capture produces no report.
+```java
+reporting.commit(entityManager);     // instead of entityManager.getTransaction().commit()
+reporting.rollback(entityManager);   // instead of entityManager.getTransaction().rollback()
+```
 
-A transaction interceptor for CDI SE, as in the demo (`deltabook-demo`, with a `@RequestScoped EntityManager`
+**Resource-local, the application commits or rolls back itself:**
+
+```java
+entityManager.getTransaction().commit();
+reporting.completed(entityManager, true);   // false after a rollback
+```
+
+**Resource-local, in a transaction interceptor** (as in `deltabook-demo`, with a `@RequestScoped EntityManager`
 producer):
 
 ```java
@@ -425,10 +548,12 @@ public class TransactionInterceptor {
 }
 ```
 
-Either way, the capture's `EntityManager` must be the business flow's own:
-- **`capture(name)`** uses the `@Default EntityManager` bean. That bean must be contextual, e.g. a container-managed
-  transaction-scoped one, or one the application produces as `@RequestScoped`.
-- **`capture(entityManager, name[, filter])`** takes it explicitly.
+- **Why a signal:** JPA has no completion callback for resource-local transactions. Without the signal a
+  resource-local capture produces no report.
+- **The `EntityManager`:** either way, the capture's `EntityManager` must be the business flow's own.
+  `capture(name)` uses the `@Default EntityManager` bean, which must be contextual, e.g. a container-managed
+  transaction-scoped one, or one the application produces as `@RequestScoped`. `capture(entityManager, name[,
+  filter])` takes it explicitly.
 
 ## Reference
 
