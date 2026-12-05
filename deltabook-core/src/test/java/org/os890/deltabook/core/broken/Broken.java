@@ -16,9 +16,17 @@
 package org.os890.deltabook.core.broken;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
+import org.os890.deltabook.api.ReportKey;
 import org.os890.deltabook.api.Reported;
 import org.os890.deltabook.core.model.Money;
 
@@ -46,4 +54,18 @@ public class Broken {
 
     @Reported(order = 5)
     String second;
+
+    @Reported
+    @ElementCollection
+    @CollectionTable(name = "broken_label")
+    Map<String, String> labels = new HashMap<>();
+
+    @ReportKey
+    @Reported
+    @ElementCollection
+    @CollectionTable(name = "broken_code")
+    Set<String> codes = new HashSet<>();
+
+    @Embedded
+    BrokenPlace place;
 }

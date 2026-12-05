@@ -152,6 +152,7 @@ public class Product {
     BigDecimal price;                      // column name, position, text, text of null
     @ManyToOne Category category;          // a reference shows the referenced entry's key
     @Embedded Validity validity;           // flattened: validity.from, validity.to
+    @Reported @ElementCollection Set<String> tags;   // a collection: one column [a, b], only with @Reported
     @Version long version;                 // never a column
     @NotReported Instant lastImported;     // excluded: would make every entry "updated"
 }
@@ -159,8 +160,16 @@ public class Product {
 
 - **Key:** `@ReportKey` (a business key) instead of the `@Id`: an entry deleted and inserted again with the same
   business key is updated, not removed and added. Keys may be references (an entry keyed by its two ends).
-- **Columns:** basic attributes, embedded values (flattened) and to-one references, in declaration order. `@Version`,
-  collections and `@NotReported` attributes are no columns.
+- **Columns:** basic attributes, embedded values (flattened) and to-one references, in declaration order. `@Version`
+  and `@NotReported` attributes are no columns; collections only with `@Reported` (see below).
+- **Collections** (`@Reported` on an `@ElementCollection`, `@OneToMany` or `@ManyToMany` field or getter): one column
+  with the elements' texts, `[a, b]`; `[]` when empty.
+  - **Order:** the elements are sorted, so the order a database returns doesn't count as a change. A `List` with
+    `@OrderColumn` keeps its order, so reordering it is a change.
+  - **Element texts:** basic elements use the attribute's converter (checked against the element type), else the
+    entity's, else the default. Entities are their key, embeddables their attributes' texts, joined by `|`; with a
+    converter either is one text.
+  - **Not supported:** maps, collections inside embeddables, and collections as `@ReportKey`; they fail at startup.
 - **Column name and order** (`@Reported(name, order)` on an attribute): the ordered columns come first, the others
   follow in declaration order. The order is scoped to the entity class, and key columns stay in front.
 - **Texts:** a [converter](#converters) decides an attribute's text, and with it what counts as equal;
@@ -516,6 +525,9 @@ context for a request-scoped one.
   store it keeps them as text in memory, twice. For large tables, use query restrictions and/or the file store. The
   diff itself always stays in memory.
 - Bulk `UPDATE`/`DELETE` statements are visible, because the snapshot reads the database state.
+- **Collections** are read by one more query per collection, with the same query restrictions. Their texts per
+  entry are kept in memory while a table is read, also with the file store. A text longer than an Excel cell holds
+  (32,767 characters) is cut, ending with `…`.
 - The reports are produced after the commit, so a failure while writing them can't roll the data back.
 - With `-Xlint:try`, javac warns about a try-with-resources capture that the block never references. Use
   `@SuppressWarnings("try")` or reference the capture, e.g. for `addError`.

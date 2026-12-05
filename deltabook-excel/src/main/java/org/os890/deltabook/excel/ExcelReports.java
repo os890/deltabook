@@ -61,6 +61,9 @@ import org.os890.deltabook.core.UpdatedRow;
  */
 public final class ExcelReports {
 
+    /** The characters an Excel cell holds at most. */
+    static final int MAX_CELL_TEXT = 32_767;
+
     /** Rows kept in memory per sheet; the rest is flushed to a temporary file. */
     static final int WINDOW = 100;
 
@@ -280,11 +283,19 @@ public final class ExcelReports {
             Row row, int offset, List<String> values, List<Integer> highlighted, CellStyle highlight) {
         for (int i = 0; i < values.size(); i++) {
             var cell = row.createCell(offset + i);
-            cell.setCellValue(values.get(i));
+            cell.setCellValue(fitting(values.get(i)));
             if (highlight != null && highlighted != null && highlighted.contains(i)) {
                 cell.setCellStyle(highlight);
             }
         }
+    }
+
+    /**
+     * The text, cut to the {@value #MAX_CELL_TEXT} characters a cell holds (e.g. a long collection), ending with {@code
+     * …}.
+     */
+    static String fitting(String text) {
+        return text.length() <= MAX_CELL_TEXT ? text : text.substring(0, MAX_CELL_TEXT - 1) + "…";
     }
 
     private static String orEmpty(String value) {

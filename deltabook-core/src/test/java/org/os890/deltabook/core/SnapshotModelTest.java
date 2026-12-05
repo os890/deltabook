@@ -58,7 +58,8 @@ class SnapshotModelTest {
                         "Product",
                         "Bundle",
                         "Offer",
-                        "Contract");
+                        "Contract",
+                        "Author");
         assertThat(model.table(Note.class)).isEmpty();
     }
 
@@ -116,10 +117,13 @@ class SnapshotModelTest {
                     .hasMessageContaining("Broken.text: the converter org.os890.deltabook.core.model.Money accepts "
                             + "java.math.BigDecimal, not java.lang.String")
                     .hasMessageContaining("Broken: first and second have the same order 5")
-                    .hasMessageNotContaining("Broken.label")
+                    .hasMessageNotContaining("Broken.label:")
                     .hasMessageContaining("Broken.other: the converter org.os890.deltabook.core.broken.NoConstructor "
                             + "has no constructor without arguments")
-                    .hasMessageNotContaining("Broken.fine");
+                    .hasMessageNotContaining("Broken.fine")
+                    .hasMessageContaining("Broken.labels is a map, which a snapshot cannot read")
+                    .hasMessageContaining("Broken.codes is a collection, which cannot be a key attribute")
+                    .hasMessageContaining("Broken.place.tags is a collection in an embeddable");
         } finally {
             broken.close();
         }

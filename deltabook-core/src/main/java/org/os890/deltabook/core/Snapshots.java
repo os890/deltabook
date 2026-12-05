@@ -16,11 +16,14 @@
 package org.os890.deltabook.core;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
@@ -29,6 +32,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.ListJoin;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
@@ -54,6 +58,9 @@ import org.os890.deltabook.core.store.MemorySnapshotStore;
  * database.
  */
 public final class Snapshots {
+
+    /** The JPQL alias of a collection's element. */
+    private static final String ELEMENT = "deltabook_c";
 
     private Snapshots() {}
 
@@ -117,8 +124,15 @@ public final class Snapshots {
 
     private static <E> void read(
             EntityManager entityManager, SnapshotModel.Table<E> table, SnapshotFilter filter, TableWriter writer) {
-        Plan plan = new Plan(table, filter.testsEntities(table.type()));
-        try (Stream<Tuple> tuples = query(entityManager, table, filter, plan).getResultStream()) {
+        List<SnapshotFilter.Restriction<?>> restrictions = restrictions(table, filter);
+        Map<SnapshotModel.ColumnModel, Map<Key, String>> collections = new HashMap<>();
+        for (SnapshotModel.ColumnModel column : table.columns()) {
+            if (column.collection() != null) {
+                collections.put(column, collection(entityManager, table, column.collection(), restrictions));
+            }
+        }
+        Plan plan = Plan.of(table, filter.testsEntities(table.type()));
+        try (Stream<Tuple> tuples = query(entityManager, table, restrictions, plan).getResultStream()) {
             Iterator<Tuple> iterator = tuples.iterator();
             while (iterator.hasNext()) {
                 Object[] selected = iterator.next().toArray();
@@ -130,50 +144,136 @@ public final class Snapshots {
                 }
                 List<String> values = new ArrayList<>(table.columns().size());
                 for (int column = 0; column < plan.indexes.length; column++) {
-                    int[] indexes = plan.indexes[column];
-                    Object[] own = new Object[indexes.length];
-                    for (int i = 0; i < indexes.length; i++) {
-                        own[i] = selected[indexes[i]];
-                    }
-                    values.add(table.columns().get(column).text().apply(own));
+                    SnapshotModel.ColumnModel model = table.columns().get(column);
+                    values.add(model.collection() == null ? model.text().apply(plan.values(column, selected)) : null);
                 }
-                writer.add(new Row(table.keyOf(values), values));
+                Key key = table.keyOf(values);
+                for (int column = 0; column < values.size(); column++) {
+                    if (values.get(column) == null) {
+                        values.set(column, collections.get(table.columns().get(column)).getOrDefault(key, "[]"));
+                    }
+                }
+                writer.add(new Row(key, values));
             }
         }
         writer.finish();
     }
 
-    /** The distinct selections of a table's query and where each column finds its values. */
+    /**
+     * The texts of a collection per owner key ({@code [a, b]}): its own query of the owners' key values and the
+     * elements' values, the elements sorted, or in list order for a list with an {@code @OrderColumn}.
+     */
+    private static <E> Map<Key, String> collection(
+            EntityManager entityManager,
+            SnapshotModel.Table<E> table,
+            SnapshotModel.CollectionModel collection,
+            List<SnapshotFilter.Restriction<?>> restrictions) {
+        Plan plan = Plan.of(table, collection);
+        Map<Key, List<Map.Entry<Integer, String>>> elements = new HashMap<>();
+        try (Stream<Tuple> tuples = query(entityManager, table, restrictions, plan).getResultStream()) {
+            Iterator<Tuple> iterator = tuples.iterator();
+            while (iterator.hasNext()) {
+                Object[] selected = iterator.next().toArray();
+                List<String> key = new ArrayList<>(table.keyColumns());
+                for (int column = 0; column < table.keyColumns(); column++) {
+                    key.add(table.columns().get(column).text().apply(plan.values(column, selected)));
+                }
+                String text = collection.text().apply(plan.values(table.keyColumns(), selected));
+                int index = plan.indexIndex >= 0 ? ((Number) selected[plan.indexIndex]).intValue() : 0;
+                elements.computeIfAbsent(Key.of(key), ignored -> new ArrayList<>()).add(Map.entry(index, text));
+            }
+        }
+        Comparator<Map.Entry<Integer, String>> order = collection.indexed()
+                ? Map.Entry.comparingByKey()
+                : Comparator.comparing(entry -> Key.of(entry.getValue()));
+        Map<Key, String> texts = new HashMap<>();
+        elements.forEach((key, entries) -> texts.put(key, entries.stream()
+                .sorted(order)
+                .map(Map.Entry::getValue)
+                .collect(Collectors.joining(", ", "[", "]"))));
+        return texts;
+    }
+
+    /**
+     * What a query selects and where each column finds its values: the selections from the root ({@code e}) and,
+     * for a collection's query, from its element; then the entity, its type and the element's list index if needed.
+     */
     private static final class Plan {
 
         final List<SnapshotModel.Selection> selections = new ArrayList<>();
 
-        final int[][] indexes;
+        final List<SnapshotModel.Selection> elementSelections = new ArrayList<>();
 
-        final int typeIndex;
+        final SnapshotModel.CollectionModel collection;
+
+        final int[][] indexes;
 
         final int entityIndex;
 
-        Plan(SnapshotModel.Table<?> table, boolean withEntity) {
+        final int typeIndex;
+
+        final int indexIndex;
+
+        private Plan(
+                List<List<SnapshotModel.Selection>> fromRoot,
+                List<SnapshotModel.Selection> fromElement,
+                SnapshotModel.CollectionModel collection,
+                boolean withEntity,
+                boolean typed) {
+            this.collection = collection;
             Map<SnapshotModel.Selection, Integer> positions = new LinkedHashMap<>();
-            List<SnapshotModel.ColumnModel> columns = table.columns();
-            indexes = new int[columns.size()][];
-            for (int column = 0; column < columns.size(); column++) {
-                List<SnapshotModel.Selection> own = columns.get(column).selections();
+            indexes = new int[fromRoot.size() + (collection == null ? 0 : 1)][];
+            for (int column = 0; column < fromRoot.size(); column++) {
+                List<SnapshotModel.Selection> own = fromRoot.get(column);
                 indexes[column] = new int[own.size()];
                 for (int i = 0; i < own.size(); i++) {
                     indexes[column][i] = positions.computeIfAbsent(own.get(i), selection -> positions.size());
                 }
             }
             selections.addAll(positions.keySet());
-            entityIndex = withEntity ? selections.size() : -1;
-            typeIndex = table.typed() ? selections.size() + (withEntity ? 1 : 0) : -1;
+            if (collection != null) {
+                indexes[fromRoot.size()] = new int[fromElement.size()];
+                for (int i = 0; i < fromElement.size(); i++) {
+                    indexes[fromRoot.size()][i] = selections.size() + i;
+                }
+                elementSelections.addAll(fromElement);
+            }
+            int next = selections.size() + elementSelections.size();
+            entityIndex = withEntity ? next++ : -1;
+            typeIndex = typed ? next++ : -1;
+            indexIndex = collection != null && collection.indexed() ? next : -1;
+        }
+
+        /** The plan of a table's query: every column but the collections. */
+        static Plan of(SnapshotModel.Table<?> table, boolean withEntity) {
+            List<List<SnapshotModel.Selection>> columns = table.columns().stream()
+                    .map(SnapshotModel.ColumnModel::selections)
+                    .toList();
+            return new Plan(columns, List.of(), null, withEntity, table.typed());
+        }
+
+        /** The plan of a collection's query: the key columns, then the element. */
+        static Plan of(SnapshotModel.Table<?> table, SnapshotModel.CollectionModel collection) {
+            List<List<SnapshotModel.Selection>> key = table.columns().subList(0, table.keyColumns()).stream()
+                    .map(SnapshotModel.ColumnModel::selections)
+                    .toList();
+            return new Plan(key, collection.elements(), collection, false, false);
+        }
+
+        /** The selected values of a column (of the element: the column after the key columns). */
+        Object[] values(int column, Object[] selected) {
+            int[] own = indexes[column];
+            Object[] values = new Object[own.length];
+            for (int i = 0; i < own.length; i++) {
+                values[i] = selected[own[i]];
+            }
+            return values;
         }
     }
 
-    /** The table's query with the restrictions of the filter that apply to it (all Criteria or all JPQL). */
-    private static <E> TypedQuery<Tuple> query(
-            EntityManager entityManager, SnapshotModel.Table<E> table, SnapshotFilter filter, Plan plan) {
+    /** The restrictions of the filter that apply to the table (all Criteria or all JPQL). */
+    private static List<SnapshotFilter.Restriction<?>> restrictions(
+            SnapshotModel.Table<?> table, SnapshotFilter filter) {
         List<SnapshotFilter.Restriction<?>> restrictions = filter.restrictions().stream()
                 .filter(restriction -> restriction.appliesTo(table.type()))
                 .toList();
@@ -182,7 +282,15 @@ public final class Snapshots {
             throw new IllegalArgumentException(table.name()
                     + ": its query restrictions mix Criteria restrictions and JPQL conditions; use one kind per table");
         }
-        return criteria > 0
+        return restrictions;
+    }
+
+    private static <E> TypedQuery<Tuple> query(
+            EntityManager entityManager,
+            SnapshotModel.Table<E> table,
+            List<SnapshotFilter.Restriction<?>> restrictions,
+            Plan plan) {
+        return restrictions.stream().anyMatch(restriction -> restriction.criteria() != null)
                 ? criteriaQuery(entityManager, table, restrictions, plan)
                 : jpqlQuery(entityManager, table, restrictions, plan);
     }
@@ -199,13 +307,24 @@ public final class Snapshots {
         Map<String, From<?, ?>> joins = new LinkedHashMap<>();
         List<Selection<?>> selections = new ArrayList<>();
         for (SnapshotModel.Selection selection : plan.selections) {
-            selections.add(path(root, selection, joins));
+            selections.add(path(root, "", selection, joins));
+        }
+        From<?, ?> element = null;
+        if (plan.collection != null) {
+            String attribute = plan.collection.attribute();
+            element = plan.collection.indexed() ? root.joinList(attribute) : root.join(attribute);
+            for (SnapshotModel.Selection selection : plan.elementSelections) {
+                selections.add(path(element, "element", selection, joins));
+            }
         }
         if (plan.entityIndex >= 0) {
             selections.add(root);
         }
         if (plan.typeIndex >= 0) {
             selections.add(root.type());
+        }
+        if (plan.indexIndex >= 0) {
+            selections.add(((ListJoin<?, ?>) element).index());
         }
         query.select(builder.tuple(selections.toArray(new Selection<?>[0])));
         List<Predicate> predicates = new ArrayList<>();
@@ -216,11 +335,15 @@ public final class Snapshots {
         return entityManager.createQuery(query);
     }
 
-    /** The path of a selection; an association, and an embedded value on the way to one, is left-joined once. */
-    private static Path<?> path(Root<?> root, SnapshotModel.Selection selection, Map<String, From<?, ?>> joins) {
-        From<?, ?> from = root;
-        Path<?> path = root;
-        StringBuilder key = new StringBuilder();
+    /**
+     * The path of a selection from the base (the root or a collection's element); an association, and an embedded value
+     * on the way to one, is left-joined once.
+     */
+    private static Path<?> path(
+            From<?, ?> base, String prefix, SnapshotModel.Selection selection, Map<String, From<?, ?>> joins) {
+        From<?, ?> from = base;
+        Path<?> path = base;
+        StringBuilder key = new StringBuilder(prefix);
         List<SnapshotModel.Step> steps = selection.steps();
         for (int i = 0; i < steps.size(); i++) {
             SnapshotModel.Step step = steps.get(i);
@@ -244,15 +367,24 @@ public final class Snapshots {
             Plan plan) {
         Map<String, String> aliases = new LinkedHashMap<>();
         StringBuilder joins = new StringBuilder();
+        if (plan.collection != null) {
+            joins.append(" join e.").append(plan.collection.attribute()).append(' ').append(ELEMENT);
+        }
         List<String> selections = new ArrayList<>();
         for (SnapshotModel.Selection selection : plan.selections) {
-            selections.add(expression(selection, aliases, joins));
+            selections.add(expression("e", "", selection, aliases, joins));
+        }
+        for (SnapshotModel.Selection selection : plan.elementSelections) {
+            selections.add(expression(ELEMENT, "element", selection, aliases, joins));
         }
         if (plan.entityIndex >= 0) {
             selections.add("e");
         }
         if (plan.typeIndex >= 0) {
             selections.add("type(e)");
+        }
+        if (plan.indexIndex >= 0) {
+            selections.add("index(" + ELEMENT + ")");
         }
         StringBuilder jpql = new StringBuilder("select ")
                 .append(String.join(", ", selections))
@@ -277,11 +409,18 @@ public final class Snapshots {
         return query;
     }
 
-    /** The JPQL expression of a selection; an association is left-joined once (aliases {@code deltabook_j1}, …). */
+    /**
+     * The JPQL expression of a selection from the base alias; an association is left-joined once (aliases {@code
+     * deltabook_j1}, …).
+     */
     private static String expression(
-            SnapshotModel.Selection selection, Map<String, String> aliases, StringBuilder joins) {
-        String expression = "e";
-        StringBuilder key = new StringBuilder();
+            String base,
+            String prefix,
+            SnapshotModel.Selection selection,
+            Map<String, String> aliases,
+            StringBuilder joins) {
+        String expression = base;
+        StringBuilder key = new StringBuilder(prefix);
         for (SnapshotModel.Step step : selection.steps()) {
             key.append('/').append(step.attribute());
             if (step.join()) {

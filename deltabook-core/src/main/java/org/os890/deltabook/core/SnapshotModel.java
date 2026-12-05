@@ -38,12 +38,15 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import jakarta.persistence.OneToOne;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.Attribute.PersistentAttributeType;
 import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 
 import org.os890.deltabook.api.DefaultReportConverter;
@@ -135,12 +138,22 @@ public record SnapshotModel(List<Table<?>> tables) {
      * @param selections the values the query selects for the column (relative to the column's entity)
      * @param text the column's text from the selected values, in selection order
      */
-    public record ColumnModel(String name, boolean key, List<Selection> selections, Function<Object[], String> text) {
+    public record ColumnModel(
+            String name,
+            boolean key,
+            List<Selection> selections,
+            Function<Object[], String> text,
+            CollectionModel collection) {
 
         public ColumnModel {
             Objects.requireNonNull(name, "name");
             selections = List.copyOf(selections);
             Objects.requireNonNull(text, "text");
+        }
+
+        /** A column of selected values (no collection). */
+        public ColumnModel(String name, boolean key, List<Selection> selections, Function<Object[], String> text) {
+            this(name, key, selections, text, null);
         }
 
         /** The same column, reached through the step. */
@@ -167,6 +180,26 @@ public record SnapshotModel(List<Table<?>> tables) {
 
         ColumnModel asKey() {
             return new ColumnModel(name, true, selections, text);
+        }
+    }
+
+    /**
+     * The collection of a column ({@code @Reported} on a collection attribute): read by a query of its own that joins
+     * the collection; the column's text is the elements' texts, {@code [a, b]}, sorted, or in list order for a list
+     * with an {@code @OrderColumn}.
+     *
+     * @param attribute the collection attribute
+     * @param indexed whether the elements keep the list's order
+     * @param elements the values the query selects per element (relative to the element)
+     * @param text the element's text from its selected values
+     */
+    public record CollectionModel(
+            String attribute, boolean indexed, List<Selection> elements, Function<Object[], String> text) {
+
+        public CollectionModel {
+            Objects.requireNonNull(attribute, "attribute");
+            elements = List.copyOf(elements);
+            Objects.requireNonNull(text, "text");
         }
     }
 
@@ -327,11 +360,23 @@ public record SnapshotModel(List<Table<?>> tables) {
             boolean businessKey = hasReportKey(type);
             Defaults defaults = defaults(type);
             List<ColumnModel> columns = new ArrayList<>(key);
-            for (SingularAttribute<? super E, ?> attribute : ordered(type)) {
-                if (keyAttributes.contains(attribute.getName()) || (businessKey && attribute.isId())) {
+            List<Attribute<? super E, ?>> attributes = new ArrayList<>(type.getSingularAttributes());
+            type.getPluralAttributes().stream()
+                    .filter(attribute -> annotated(attribute, Reported.class))
+                    .forEach(attributes::add);
+            for (Attribute<? super E, ?> attribute : sorted(type.getJavaType(), attributes)) {
+                if (attribute instanceof PluralAttribute<?, ?, ?> collection) {
+                    ColumnModel column = collectionColumn(type.getName(), collection, defaults);
+                    if (column != null) {
+                        columns.add(column);
+                    }
                     continue;
                 }
-                columns.addAll(columnsOf(type.getName(), attribute, defaults));
+                SingularAttribute<? super E, ?> singular = (SingularAttribute<? super E, ?>) attribute;
+                if (keyAttributes.contains(singular.getName()) || (businessKey && singular.isId())) {
+                    continue;
+                }
+                columns.addAll(columnsOf(type.getName(), singular, defaults));
             }
             List<String> names = columns.stream().map(ColumnModel::name).toList();
             names.stream()
@@ -446,6 +491,10 @@ public record SnapshotModel(List<Table<?>> tables) {
                 }
                 case EMBEDDED -> {
                     EmbeddableType<?> embeddable = (EmbeddableType<?>) attribute.getType();
+                    embeddable.getPluralAttributes().stream()
+                            .filter(part -> annotated(part, Reported.class))
+                            .forEach(part -> violations.add(column + "." + part.getName()
+                                    + " is a collection in an embeddable, which a snapshot cannot read"));
                     List<ColumnModel> columns = new ArrayList<>();
                     for (SingularAttribute<?, ?> part : ordered(embeddable)) {
                         columnsOf(entity, part, defaults).forEach(child -> columns.add(
@@ -461,20 +510,82 @@ public record SnapshotModel(List<Table<?>> tables) {
             };
         }
 
-        /** A column of one selected value. */
-        private static ColumnModel single(String name, Step step, Function<Object, String> convert) {
-            return new ColumnModel(name, false, List.of(Selection.of(step)), values -> convert.apply(values[0]));
+        /**
+         * The column of a collection attribute with {@code @Reported}; {@code null} after a violation. An element is
+         * its text by the attribute's converter (checked against the element type), else the entity's, else the
+         * default; without a converter an embeddable element is its attributes' texts and an entity its key, each
+         * joined by {@code |}.
+         */
+        private ColumnModel collectionColumn(String entity, PluralAttribute<?, ?, ?> attribute, Defaults defaults) {
+            String column = entity + "." + attribute.getName();
+            if (attribute instanceof MapAttribute<?, ?, ?>) {
+                violations.add(column + " is a map, which a snapshot cannot read");
+                return null;
+            }
+            if (annotated(attribute, ReportKey.class)) {
+                violations.add(column + " is a collection, which cannot be a key attribute");
+                return null;
+            }
+            String nullText = nullText(attribute, defaults);
+            Class<?> elementType = attribute.getElementType().getJavaType();
+            Converter own = attributeConverter(column, attribute, elementType);
+            List<Selection> elements;
+            Function<Object[], String> text;
+            if (own != null) {
+                Function<Object, String> convert = own.function(column, nullText);
+                elements = List.of(Selection.ENTITY);
+                text = values -> convert.apply(values[0]);
+            } else {
+                switch (attribute.getElementType().getPersistenceType()) {
+                    case BASIC -> {
+                        Converter converter = defaults.converter() != null && defaults.converter().accepts(elementType)
+                                ? defaults.converter()
+                                : DEFAULT;
+                        Function<Object, String> convert = converter.function(column, nullText);
+                        elements = List.of(Selection.ENTITY);
+                        text = values -> convert.apply(values[0]);
+                    }
+                    case EMBEDDABLE -> {
+                        List<ColumnModel> parts = new ArrayList<>();
+                        for (SingularAttribute<?, ?> part : ordered((EmbeddableType<?>) attribute.getElementType())) {
+                            parts.addAll(columnsOf(entity, part, defaults));
+                        }
+                        elements = selectionsOf(parts);
+                        text = joined(parts, null);
+                    }
+                    default -> {
+                        List<ColumnModel> key = keyOf(metamodel.entity(elementType));
+                        if (key.isEmpty()) {
+                            return null;
+                        }
+                        elements = selectionsOf(key);
+                        text = joined(key, null);
+                    }
+                }
+            }
+            boolean indexed = attribute.getCollectionType() == PluralAttribute.CollectionType.LIST
+                    && annotated(attribute, OrderColumn.class);
+            return new ColumnModel(
+                    columnName(attribute),
+                    false,
+                    List.of(),
+                    values -> {
+                        throw new IllegalStateException(column + " is read by a query of its own");
+                    },
+                    new CollectionModel(attribute.getName(), indexed, elements, text));
+        }
+
+        private static List<Selection> selectionsOf(List<ColumnModel> parts) {
+            return parts.stream().flatMap(part -> part.selections().stream()).toList();
         }
 
         /**
-         * A reference without a converter: the referenced entry's key parts (through the join), joined by {@code |}.
+         * The texts of the parts from their values, joined by {@code |}; {@code nullText} when every value is
+         * {@code null} (unless it is {@code null} itself).
          */
-        private static ColumnModel referenceColumn(String name, Step step, List<ColumnModel> key, String nullText) {
-            List<ColumnModel> parts = key.stream().map(part -> part.under(step)).toList();
-            List<Selection> selections =
-                    parts.stream().flatMap(part -> part.selections().stream()).toList();
-            return new ColumnModel(name, false, selections, values -> {
-                if (Stream.of(values).allMatch(Objects::isNull)) {
+        private static Function<Object[], String> joined(List<ColumnModel> parts, String nullText) {
+            return values -> {
+                if (nullText != null && Stream.of(values).allMatch(Objects::isNull)) {
                     return nullText;
                 }
                 List<String> texts = new ArrayList<>(parts.size());
@@ -485,7 +596,20 @@ public record SnapshotModel(List<Table<?>> tables) {
                     offset += count;
                 }
                 return String.join("|", texts);
-            });
+            };
+        }
+
+        /** A column of one selected value. */
+        private static ColumnModel single(String name, Step step, Function<Object, String> convert) {
+            return new ColumnModel(name, false, List.of(Selection.of(step)), values -> convert.apply(values[0]));
+        }
+
+        /**
+         * A reference without a converter: the referenced entry's key parts (through the join), joined by {@code |}.
+         */
+        private static ColumnModel referenceColumn(String name, Step step, List<ColumnModel> key, String nullText) {
+            List<ColumnModel> parts = key.stream().map(part -> part.under(step)).toList();
+            return new ColumnModel(name, false, selectionsOf(parts), joined(parts, nullText));
         }
 
         /** What the entity's {@link Reported} (of a referenced entity: if it has one) gives its attributes. */
@@ -510,14 +634,19 @@ public record SnapshotModel(List<Table<?>> tables) {
 
         /** The attribute's own converter, or {@code null} for none; checks that it accepts the attribute's type. */
         private Converter attributeConverter(String column, Attribute<?, ?> attribute) {
+            return attributeConverter(column, attribute, attribute.getJavaType());
+        }
+
+        /** The attribute's own converter for values of the type (of a collection: its elements), or {@code null}. */
+        private Converter attributeConverter(String column, Attribute<?, ?> attribute, Class<?> valueType) {
             Reported reported = annotation(attribute, Reported.class);
             if (reported == null || reported.converter() == DefaultReportConverter.class) {
                 return null;
             }
             Converter converter = converter(column, reported.converter());
-            if (converter != null && !converter.accepts(attribute.getJavaType())) {
+            if (converter != null && !converter.accepts(valueType)) {
                 violations.add(column + ": the converter " + reported.converter().getName() + " accepts "
-                        + converter.accepts().getName() + ", not " + attribute.getJavaType().getName());
+                        + converter.accepts().getName() + ", not " + valueType.getName());
                 return null;
             }
             return converter;

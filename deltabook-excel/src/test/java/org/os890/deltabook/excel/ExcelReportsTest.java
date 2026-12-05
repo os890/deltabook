@@ -158,6 +158,18 @@ class ExcelReportsTest {
     }
 
     @Test
+    void aTextLongerThanACellHoldsIsCut() throws IOException {
+        String longText = "x".repeat(40_000);
+        Snapshot snapshot = new Snapshot(List.of(table("Book", row("1", longText, "1"))));
+
+        try (Workbook workbook = read(ExcelReports.added(SnapshotDiff.full(snapshot)))) {
+            String cell = workbook.getSheet("Book").getRow(1).getCell(1).getStringCellValue();
+            assertThat(cell).hasSize(ExcelReports.MAX_CELL_TEXT).endsWith("x…");
+        }
+        assertThat(ExcelReports.fitting("short")).isEqualTo("short");
+    }
+
+    @Test
     void aDiffReportNeedsADiff() {
         assertThatThrownBy(() -> ExcelReports.write(
                         ReportKind.ADDED, null, List.of(), null, new java.io.ByteArrayOutputStream()))

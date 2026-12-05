@@ -32,6 +32,7 @@
         <class>org.os890.deltabook.core.model.Note</class>
         <class>org.os890.deltabook.core.model.Offer</class>
         <class>org.os890.deltabook.core.model.Contract</class>
+        <class>org.os890.deltabook.core.model.Author</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
@@ -43,6 +44,7 @@
 
     <persistence-unit name="broken" transaction-type="RESOURCE_LOCAL">
         <class>org.os890.deltabook.core.broken.Broken</class>
+        <class>org.os890.deltabook.core.broken.BrokenPlace</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
