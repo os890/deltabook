@@ -64,7 +64,8 @@ public record SnapshotDiff(List<EntityDiff> entities) {
             }
             TableSource beforeTable = beforeTables.remove(afterTable.entity());
             if (beforeTable != null && !beforeTable.columns().equals(afterTable.columns())) {
-                throw new IllegalArgumentException(afterTable.entity() + ": the columns differ between the snapshots");
+                throw new IllegalArgumentException(afterTable.entity() + ": the columns differ between the snapshots: "
+                        + names(beforeTable.columns()) + " / " + names(afterTable.columns()));
             }
             diffs.add(diff(afterTable.entity(), afterTable.columns(), beforeTable, afterTable));
         }
@@ -105,6 +106,10 @@ public record SnapshotDiff(List<EntityDiff> entities) {
             }
         }
         return new EntityDiff(entity, columns, added, removed, updated);
+    }
+
+    private static List<String> names(List<Column> columns) {
+        return columns.stream().map(Column::name).toList();
     }
 
     private static Row next(RowCursor cursor) {

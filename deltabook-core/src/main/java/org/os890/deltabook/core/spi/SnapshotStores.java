@@ -62,8 +62,14 @@ public final class SnapshotStores {
         }
         loaders.add(SnapshotStores.class.getClassLoader());
         for (ClassLoader loader : loaders) {
-            for (SnapshotStore store : ServiceLoader.load(SnapshotStore.class, loader)) {
-                stores.putIfAbsent(store.name(), store);
+            for (ServiceLoader.Provider<SnapshotStore> provider :
+                    ServiceLoader.load(SnapshotStore.class, loader).stream().toList()) {
+                try {
+                    SnapshotStore store = provider.get();
+                    stores.putIfAbsent(store.name(), store);
+                } catch (java.util.ServiceConfigurationError | LinkageError unavailable) {
+                    // e.g. a store whose library is missing: the other stores stay usable
+                }
             }
         }
         return stores;

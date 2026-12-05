@@ -43,6 +43,7 @@ import org.os890.deltabook.core.spi.SnapshotWriter;
 import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.core.spi.TableWriter;
 import org.os890.deltabook.core.store.MemorySnapshotStore;
+import org.os890.deltabook.core.store.SnapshotArchive;
 
 /**
  * Takes snapshots inside the caller's transaction, with the JPA API only (any provider).
@@ -120,6 +121,23 @@ public final class Snapshots {
             writer.abort();
             throw e;
         }
+    }
+
+    /**
+     * Saves the snapshot to one file, to compare with later or elsewhere ({@link SnapshotArchive}: a zip of JSON
+     * files, written as a stream).
+     */
+    public static void save(SnapshotSource snapshot, java.nio.file.Path file) {
+        SnapshotArchive.save(snapshot, file);
+    }
+
+    /**
+     * The snapshot saved in the file, read as streams, e.g. {@code SnapshotDiff.of(Snapshots.load(file), current)}.
+     *
+     * @throws IllegalArgumentException when the file is no saved snapshot
+     */
+    public static SnapshotSource load(java.nio.file.Path file) {
+        return SnapshotArchive.load(file);
     }
 
     private static <E> void read(

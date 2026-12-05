@@ -267,6 +267,43 @@ public abstract class ChangeReportingScenarios {
     }
 
     @Test
+    void aSavedSnapshotComparesWithTheDatabaseLaterAndWithAnotherSavedOne(@TempDir Path directory) {
+        ChangeReporting reporting = bean(ChangeReporting.class);
+        Path december = directory.resolve("december.deltabook");
+        Path january = directory.resolve("january.deltabook");
+        bookImport.run(INITIAL, collector::count);
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            reporting.saveSnapshot(entityManager, december, SnapshotFilter.ALL);
+        }
+        bookImport.run(
+                List.of(
+                        BookData.of(1, "one", "10.5", "A"),
+                        BookData.of(2, "two", "25", "A"),
+                        BookData.of(4, "four", "40", "B")),
+                collector::count);
+        String changes = """
+                Book: 1 added, 1 updated, 1 removed
+                  + 4: id=4, name=four, price=40, genre=B
+                  ~ 2: price 20 -> 25
+                  - 3: id=3, name=three, price=30, genre=B
+                """;
+
+        try (EntityManager entityManager = bean(Database.class).factory().createEntityManager()) {
+            ChangeReport since = reporting.compare(entityManager, "since-december", december, SnapshotFilter.ALL);
+            assertThat(since).hasName("since-december").isCommitted().hasNoErrors().diff().hasText(changes);
+
+            ChangeReport books = reporting.compare(
+                    entityManager, "books", december, SnapshotFilter.tables(EntityFilter.of(Book.class)));
+            assertThat(books.diff().orElseThrow().entities()).extracting(EntityDiff::entity).containsExactly("Book");
+
+            reporting.saveSnapshot(entityManager, january, SnapshotFilter.ALL);
+        }
+        assertThat(reporting.compare("december-to-january", december, january)).diff().hasText(changes);
+        // returned, not fired: only the two imports were observed
+        assertThat(collector.reports()).hasSize(2);
+    }
+
+    @Test
     void aRollbackReportsOnlyTheErrors() throws IOException {
         bookImport.run(INITIAL, collector::count);
         collector.clear();

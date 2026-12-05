@@ -17,8 +17,10 @@ package org.os890.deltabook.core.store;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.FilterWriter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,18 +43,39 @@ final class JsonRows {
 
     /** Writes a table file of the rows (in key order). */
     static void writeTable(Path file, String entity, List<Column> columns, Iterator<List<String>> rows) {
-        try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-                JsonGenerator json = Json.createGenerator(writer)) {
-            json.writeStartObject().write("entity", entity).writeStartArray("columns");
-            for (Column column : columns) {
-                json.writeStartObject().write("name", column.name()).write("key", column.key()).writeEnd();
-            }
-            json.writeEnd().writeStartArray("rows");
-            rows.forEachRemaining(row -> writeRow(json, row));
-            json.writeEnd().writeEnd();
+        try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+            writeTable(writer, entity, columns, rows);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** Writes a table of the rows (in key order) to the writer, which stays open. */
+    static void writeTable(Writer out, String entity, List<Column> columns, Iterator<List<String>> rows) {
+        try (JsonGenerator json = Json.createGenerator(open(out))) {
+            json.writeStartObject().write("entity", entity).writeStartArray("columns");
+            writeColumns(json, columns);
+            json.writeEnd().writeStartArray("rows");
+            rows.forEachRemaining(row -> writeRow(json, row));
+            json.writeEnd().writeEnd();
+        }
+    }
+
+    /** Writes the columns as objects of their name and whether they are key columns. */
+    static void writeColumns(JsonGenerator json, List<Column> columns) {
+        for (Column column : columns) {
+            json.writeStartObject().write("name", column.name()).write("key", column.key()).writeEnd();
+        }
+    }
+
+    /** The writer, its {@code close} only flushing (closing the generator must not close a zip stream). */
+    static Writer open(Writer out) {
+        return new FilterWriter(out) {
+            @Override
+            public void close() throws IOException {
+                flush();
+            }
+        };
     }
 
     /** Writes a sorted chunk. */
@@ -81,11 +104,12 @@ final class JsonRows {
         private final JsonParser json;
 
         Reader(Path file, boolean table) {
-            try {
-                reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
+            this(newReader(file), table, file.toString());
+        }
+
+        /** Reads from the reader (closed with this reader); the description names it in errors. */
+        Reader(java.io.Reader source, boolean table, String description) {
+            reader = source instanceof BufferedReader buffered ? buffered : new BufferedReader(source);
             json = Json.createParser(reader);
             if (table) {
                 // to the start of "rows"
@@ -99,9 +123,17 @@ final class JsonRows {
                         json.skipArray();
                     }
                 }
-                throw new IllegalStateException(file + " has no rows");
+                throw new IllegalStateException(description + " has no rows");
             }
             json.next();
+        }
+
+        private static java.io.Reader newReader(Path file) {
+            try {
+                return Files.newBufferedReader(file, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
 
         /** The next row, or {@code null} after the last. */

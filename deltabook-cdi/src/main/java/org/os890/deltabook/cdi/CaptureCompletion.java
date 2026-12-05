@@ -22,6 +22,7 @@ import jakarta.transaction.Status;
 import jakarta.transaction.Synchronization;
 
 import org.os890.deltabook.excel.ColumnTags;
+import org.os890.deltabook.render.ReportRenderer;
 
 /**
  * Fires the report of a capture when its transaction completed (a JTA synchronization, or called on the application's
@@ -37,10 +38,17 @@ final class CaptureCompletion implements Synchronization {
 
     private final Supplier<ColumnTags> tags;
 
-    CaptureCompletion(ChangeCapture capture, Event<ChangeReport> reports, Supplier<ColumnTags> tags) {
+    private final Iterable<? extends ReportRenderer> renderers;
+
+    CaptureCompletion(
+            ChangeCapture capture,
+            Event<ChangeReport> reports,
+            Supplier<ColumnTags> tags,
+            Iterable<? extends ReportRenderer> renderers) {
         this.capture = capture;
         this.reports = reports;
         this.tags = tags;
+        this.renderers = renderers;
     }
 
     @Override
@@ -53,7 +61,7 @@ final class CaptureCompletion implements Synchronization {
         boolean committed = status == Status.STATUS_COMMITTED;
         ChangeReport report;
         try {
-            report = capture.complete(committed, tags.get());
+            report = capture.complete(committed, tags.get()).rendering(renderers);
         } catch (RuntimeException e) {
             LOG.log(Level.ERROR, "the change report " + capture.name() + " could not be completed", e);
             return;

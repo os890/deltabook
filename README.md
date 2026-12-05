@@ -34,10 +34,12 @@ handed in.
   4. [Reading less](#4-reading-less)
   5. [Several reports from one capture](#5-several-reports-from-one-capture)
   6. [A full report (inventory)](#6-a-full-report-inventory)
-  7. [Large data: the file store or your own store](#7-large-data-the-file-store-or-your-own-store)
-  8. [Testing business flows](#8-testing-business-flows)
-  9. [Without CDI](#9-without-cdi)
-  10. [Resource-local or JTA](#10-resource-local-or-jta)
+  7. [Comparing with a saved snapshot](#7-comparing-with-a-saved-snapshot)
+  8. [Other report formats](#8-other-report-formats)
+  9. [Large data: the file store or your own store](#9-large-data-the-file-store-or-your-own-store)
+  10. [Testing business flows](#10-testing-business-flows)
+  11. [Without CDI](#11-without-cdi)
+  12. [Resource-local or JTA](#12-resource-local-or-jta)
 - [Reference](#reference): report layout, converters, configuration, storage SPI, startup check, how it works, notes
   and limits, modules, build and demo
 
@@ -86,7 +88,7 @@ void write(@Observes ChangeReport report) {
 That's all with JTA, i.e. `@Transactional` in an application server: the report follows the transaction by itself.
 The `@Default EntityManager` bean must be the business flow's own, e.g. `@Produces @PersistenceContext EntityManager
 em;`. In CDI SE with a resource-local transaction, the application also signals the commit; see
-[use case 10](#10-resource-local-or-jta).
+[use case 12](#12-resource-local-or-jta).
 
 ## Use cases
 
@@ -245,10 +247,59 @@ reporting.writeFullReport(em, "inventory", dir, SnapshotFilter.ALL, EntityFilter
   state (the snapshot flushes only when the `EntityManager` is joined to a transaction).
 - **Returned, not fired:** observers of `ChangeReport` react to changes, and a full inventory would look like a huge
   change to them.
-- **Streaming:** `writeFullReport` keeps memory at about one chunk with the [file store](#7-large-data-the-file-store-or-your-own-store),
+- **Streaming:** `writeFullReport` keeps memory at about one chunk with the [file store](#9-large-data-the-file-store-or-your-own-store),
   or any store that keeps its rows outside the heap. Tables the `EntityFilter` excludes are not read at all.
 
-### 7. Large data: the file store or your own store
+### 7. Comparing with a saved snapshot
+
+Save a snapshot to one file and compare it later with the database, or compare two saved snapshots, e.g. of two
+months or two environments:
+
+```java
+reporting.saveSnapshot(Path.of("2026-12.deltabook"));                  // now, @Default EntityManager
+ChangeReport since = reporting.compare("since-december", Path.of("2026-12.deltabook"));
+ChangeReport envs = reporting.compare("prod-vs-test", Path.of("prod.deltabook"), Path.of("test.deltabook"));
+since.writeTo(dir);                                                    // the usual reports
+```
+
+- **The file:** a zip of a `manifest.json` (format, version, the tables with their columns and sizes) and one JSON
+  file per table in the file store's format. Written and read as streams, so large snapshots stay out of memory.
+  It needs a JSON-P implementation at runtime.
+- **Comparing with the database:** `compare(entityManager, name, saved, filter)` takes a snapshot now and compares.
+  Only the tables of that snapshot count, so a table the filter skips isn't reported as removed. Use the same
+  query restrictions when saving and comparing; otherwise entries outside one of the ranges show up as added or
+  removed.
+- **Changed entities:** if an entity's columns changed since saving, comparing fails and names both column lists.
+- **Returned, not fired**, like the full report. The outcome is `COMMITTED` and there are no errors.
+- **Without CDI:** `Snapshots.save(snapshot, file)`, then later `SnapshotDiff.of(Snapshots.load(file), current)`.
+
+### 8. Other report formats
+
+Next to the Excel workbooks, a report can be written as JSON or Markdown, or in a format of your own:
+
+```properties
+deltabook.report.formats=excel,json,markdown   # what writeTo(...) writes; default: excel
+```
+
+```java
+report.writeTo(dir);                                                     // the configured formats
+report.writeTo(dir, "books", EntityFilter.of(Book.class), "markdown");   // chosen formats
+```
+
+| Format | Files | Content |
+|---|---|---|
+| `excel` | `<base>-added.xlsx`, `-updated`, `-removed`, `-errors` | the [workbooks](#reports) |
+| `json` | `<base>.json` | name, outcome, full; per entity its columns and its added, updated and removed entries; the errors |
+| `markdown` | `<base>.md` | a heading, a summary line, the diff as text and a table of the errors, e.g. for a chat |
+
+Each format writes only when the report has something to report. JSON needs a JSON-P implementation at runtime.
+
+**Your own format** implements `org.os890.deltabook.render.ReportRenderer`. It has a `name()` (the value in
+`deltabook.report.formats`), and `write(content, directory, baseName)` writes its files. Register it through the
+`ServiceLoader` (`META-INF/services/org.os890.deltabook.render.ReportRenderer`) or as a CDI bean, which wins over a
+`ServiceLoader` renderer of the same name.
+
+### 9. Large data: the file store or your own store
 
 By default both snapshots are kept in memory as text. For large tables, choose another store with one configuration
 entry (MicroProfile Config, or a system property):
@@ -291,7 +342,7 @@ bean of type `SnapshotStore`, which can get resources injected. The contract is 
 [reference](#storage-spi); the tests have a complete `JdbcSnapshotStore`, which keeps the rows in a database table and
 only the sorted keys in memory.
 
-### 8. Testing business flows
+### 10. Testing business flows
 
 `deltabook-assertj` (test scope) has AssertJ assertions of reports and diffs. `DeltabookAssertions` extends AssertJ's
 `Assertions`, so one static import serves both:
@@ -313,7 +364,7 @@ assertThat(inventory).isFull().diff().hasCounts("Book", 3, 0, 0);
 `hasText` compares with `SnapshotDiff.toText()`, a stable text form of a diff that is also handy for logs. Keys are
 given as their text, with key parts joined by `|`.
 
-### 9. Without CDI
+### 11. Without CDI
 
 `deltabook-core` and `deltabook-excel` work on their own, with any JPA provider:
 
@@ -333,7 +384,7 @@ Map<ReportKind, byte[]> workbooks = ExcelReports.render(diff, List.of(), null); 
 With another store: `Snapshots.take(em, model, filter, store, settings)`, e.g. with
 `SnapshotStores.chosen(StoreSettings.systemProperties(), List.of())`. Close such a snapshot to release its data.
 
-### 10. Resource-local or JTA
+### 12. Resource-local or JTA
 
 deltabook takes the transaction type from the persistence unit (`EntityManagerFactory.getTransactionType()`):
 
@@ -461,6 +512,7 @@ otherwise from system properties. Read on every use, so changes take effect.
 | `deltabook.snapshot.directory` | `java.io.tmpdir` | the file store's directory (one subdirectory per snapshot) |
 | `deltabook.snapshot.chunk-rows` | `10000` | the file store's entries per sorted chunk |
 | `deltabook.validate` | `true` | `false` turns the [startup check](#startup-check) off |
+| `deltabook.report.formats` | `excel` | the [formats](#8-other-report-formats) `ChangeReport.writeTo(...)` writes: `excel`, `json`, `markdown`, or a custom renderer's `name()` |
 
 A custom store reads its own entries from the `StoreSettings` it gets.
 
@@ -545,9 +597,10 @@ context for a request-scoped one.
 | Module | Contents | Dependencies |
 |---|---|---|
 | `deltabook-api` | `@Reported`, `@ReportKey`, `@NotReported`, `ReportConverter`, `DefaultReportConverter` | none |
-| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`) and the memory and file stores (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
+| `deltabook-core` | snapshot model, snapshots, diff, `SnapshotFilter`, `QueryRestriction`, `EntityFilter`, `ReportError`; the storage SPI (`spi`), the memory and file stores and saved snapshots (`store`) | JPA API, JSON-P API (provided; an implementation only for the file store) |
 | `deltabook-excel` | `ExcelReports`, `ReportKind`, `ColumnTags` | core, Apache POI |
-| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
+| `deltabook-render` | the renderer SPI (`ReportRenderer`, `ReportContent`, `ReportRenderers`) and the `excel`, `json` and `markdown` formats | core, excel; JSON-P API (provided) |
+| `deltabook-cdi` | `ChangeReporting`, `ChangeCapture`, `ChangeReport`, `DeltabookExtension` (startup check) | core, excel, render; CDI, JPA, JTA APIs (provided); MicroProfile Config API (provided, optional) |
 | `deltabook-assertj` | `DeltabookAssertions`: assertions of reports and diffs | cdi, AssertJ |
 | `deltabook-tests` | shared CDI scenarios: entities, request-scoped `EntityManager`, resource-local and JTA transaction interceptors, flows, and the stores (`JdbcSnapshotStore`, a CDI-bean store). Hibernate is the provider, Geronimo the JTA environment, with SmallRye Config and Parsson | not published |
 | `deltabook-tests-weld`, `deltabook-tests-owb` | the scenarios on Weld SE and on OpenWebBeans SE | not published |

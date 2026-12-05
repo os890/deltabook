@@ -45,6 +45,7 @@ import org.os890.deltabook.core.spi.StoreSettings;
 import org.os890.deltabook.excel.ColumnTags;
 import org.os890.deltabook.excel.ExcelReports;
 import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.render.ReportRenderer;
 
 /**
  * Starts the {@link ChangeCapture}s of business flows, with the spec APIs only (JPA, JTA, CDI). The snapshot model of a
@@ -85,6 +86,8 @@ public class ChangeReporting {
 
     private Instance<SnapshotStore> stores;
 
+    private Instance<ReportRenderer> renderers;
+
     private final PendingCompletions pending = new PendingCompletions();
 
     private final Map<EntityManagerFactory, SnapshotModel> models = Collections.synchronizedMap(new WeakHashMap<>());
@@ -98,12 +101,14 @@ public class ChangeReporting {
             Event<ChangeReport> reports,
             Instance<ColumnTags> columnTags,
             Instance<TransactionSynchronizationRegistry> registries,
-            @Any Instance<SnapshotStore> stores) {
+            @Any Instance<SnapshotStore> stores,
+            @Any Instance<ReportRenderer> renderers) {
         this.entityManagers = entityManagers;
         this.reports = reports;
         this.columnTags = columnTags;
         this.registries = registries;
         this.stores = stores;
+        this.renderers = renderers;
     }
 
     /** Starts a capture of every reported entity with the {@code @Default EntityManager}. */
@@ -146,7 +151,7 @@ public class ChangeReporting {
         SnapshotStore store = SnapshotStores.chosen(settings, stores);
         ChangeCapture capture =
                 new ChangeCapture(name, entityManager, model(entityManager), filter, transaction, store, settings);
-        transaction.register(new CaptureCompletion(capture, reports, this::columnTags));
+        transaction.register(new CaptureCompletion(capture, reports, this::columnTags, renderers));
         return capture;
     }
 
@@ -178,7 +183,8 @@ public class ChangeReporting {
                     List.of(),
                     true,
                     columnTags(),
-                    true);
+                    true)
+                    .rendering(renderers);
         }
     }
 
@@ -220,6 +226,67 @@ public class ChangeReporting {
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    /** Saves a snapshot of every reported entity to the file, with the {@code @Default EntityManager}. */
+    public void saveSnapshot(Path file) {
+        saveSnapshot(defaultEntityManager(), file, SnapshotFilter.ALL);
+    }
+
+    /**
+     * Saves a snapshot to one file ({@link Snapshots#save}), to compare with later or elsewhere ({@link #compare}).
+     * Taken with the configured store, so a large database stays out of memory; inside a transaction it also holds
+     * that transaction's changes.
+     */
+    public void saveSnapshot(EntityManager entityManager, Path file, SnapshotFilter filter) {
+        StoreSettings settings = DeltabookConfig.settings();
+        try (SnapshotSource snapshot = Snapshots.take(
+                entityManager, model(entityManager), filter, SnapshotStores.chosen(settings, stores), settings)) {
+            Snapshots.save(snapshot, file);
+        }
+    }
+
+    /** Compares a saved snapshot with the database now, with the {@code @Default EntityManager}. */
+    public ChangeReport compare(String name, Path saved) {
+        return compare(defaultEntityManager(), name, saved, SnapshotFilter.ALL);
+    }
+
+    /**
+     * The report of what changed since the snapshot was saved: the saved snapshot compared with one taken now (with the
+     * filter; only the tables of that one count, so a table the filter skips is not removed). Returned, not fired.
+     *
+     * @throws IllegalArgumentException when the file is no saved snapshot, or an entity's columns changed since
+     */
+    public ChangeReport compare(EntityManager entityManager, String name, Path saved, SnapshotFilter filter) {
+        Objects.requireNonNull(name, "name");
+        SnapshotSource before = Snapshots.load(saved);
+        StoreSettings settings = DeltabookConfig.settings();
+        try (SnapshotSource now = Snapshots.take(
+                entityManager, model(entityManager), filter, SnapshotStores.chosen(settings, stores), settings)) {
+            java.util.Set<String> tables = now.tables().stream()
+                    .map(org.os890.deltabook.core.TableSource::entity)
+                    .collect(java.util.stream.Collectors.toSet());
+            SnapshotSource sameTables = () -> before.tables().stream()
+                    .filter(table -> tables.contains(table.entity()))
+                    .toList();
+            return comparison(name, SnapshotDiff.of(sameTables, now));
+        }
+    }
+
+    /**
+     * The report of the differences of two saved snapshots, e.g. of two environments or two points in time. Returned,
+     * not fired.
+     *
+     * @throws IllegalArgumentException when a file is no saved snapshot, or an entity's columns differ
+     */
+    public ChangeReport compare(String name, Path before, Path after) {
+        Objects.requireNonNull(name, "name");
+        return comparison(name, SnapshotDiff.of(Snapshots.load(before), Snapshots.load(after)));
+    }
+
+    private ChangeReport comparison(String name, SnapshotDiff diff) {
+        return new ChangeReport(name, ChangeReport.Outcome.COMMITTED, diff, List.of(), true, columnTags())
+                .rendering(renderers);
     }
 
     /**

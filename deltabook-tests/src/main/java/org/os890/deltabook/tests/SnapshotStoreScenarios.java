@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import org.os890.deltabook.cdi.ChangeReport;
 import org.os890.deltabook.cdi.ChangeReporting;
 import org.os890.deltabook.core.EntityFilter;
 import org.os890.deltabook.core.SnapshotFilter;
@@ -48,6 +49,7 @@ import org.os890.deltabook.tests.infra.Database;
 import org.os890.deltabook.tests.model.Book;
 import org.os890.deltabook.tests.store.JdbcSnapshotStore;
 import org.os890.deltabook.tests.store.RecordingSnapshotStore;
+import org.os890.deltabook.tests.store.TextRenderer;
 import org.os890.deltabook.tests.store.TestConfig;
 
 /**
@@ -130,6 +132,27 @@ public abstract class SnapshotStoreScenarios {
             assertThat(workbook.getSheet("Book").getLastRowNum()).isEqualTo(4);
         }
         assertThat(directory).isEmptyDirectory();
+    }
+
+    @Test
+    void theReportFormatsOfTheConfigurationAndChosenOnes(@TempDir Path out) throws Exception {
+        TestConfig.set(ChangeReport.FORMATS, "excel, json, markdown");
+        bookImport.run(INITIAL, collector::count);
+        ChangeReport report = collector.reports().getFirst();
+
+        assertThat(report.writeTo(out))
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("book-import-added.xlsx", "book-import.json", "book-import.md");
+        assertThat(java.nio.file.Files.readString(out.resolve("book-import.md")))
+                .startsWith("# book-import\n\ncommitted · 5 added, 0 updated, 0 removed · 0 errors");
+
+        assertThat(report.writeTo(out, "books", EntityFilter.of(Book.class), "markdown", TextRenderer.NAME))
+                .extracting(file -> file.getFileName().toString())
+                .containsExactly("books.md", "books.txt");
+        assertThat(java.nio.file.Files.readString(out.resolve("books.txt"))).startsWith("Book: 3 added");
+        assertThatThrownBy(() -> report.writeTo(out, "x", EntityFilter.ALL, "pdf"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("no report format named 'pdf'");
     }
 
     @Test

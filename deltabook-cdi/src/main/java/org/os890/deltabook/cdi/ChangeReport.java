@@ -15,12 +15,10 @@
  */
 package org.os890.deltabook.cdi;
 
-import java.io.IOException;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +31,9 @@ import org.os890.deltabook.core.SnapshotDiff;
 import org.os890.deltabook.excel.ColumnTags;
 import org.os890.deltabook.excel.ExcelReports;
 import org.os890.deltabook.excel.ReportKind;
+import org.os890.deltabook.render.ReportContent;
+import org.os890.deltabook.render.ReportRenderer;
+import org.os890.deltabook.render.ReportRenderers;
 
 /**
  * The CDI event fired after the transaction of a {@link ChangeCapture} completed (synchronously, in the thread that
@@ -50,6 +51,9 @@ import org.os890.deltabook.excel.ReportKind;
  * }</pre>
  */
 public final class ChangeReport {
+
+    /** The configuration entry of the formats {@link #writeTo(Path, String, EntityFilter)} writes. */
+    public static final String FORMATS = "deltabook.report.formats";
 
     /** How the transaction completed. */
     public enum Outcome {
@@ -70,6 +74,8 @@ public final class ChangeReport {
     private final ColumnTags tags;
 
     private final boolean full;
+
+    private volatile Iterable<? extends ReportRenderer> renderers = List.of();
 
     private Map<ReportKind, byte[]> workbooks;
 
@@ -202,30 +208,45 @@ public final class ChangeReport {
         return writeTo(directory, fileName(name));
     }
 
-    /** Like {@link #writeTo(Path)}, with the files named {@code <baseName>-<kind>.xlsx}. */
+    /** Like {@link #writeTo(Path)}, with the files named after the base name ({@code <baseName>-<kind>.xlsx}, …). */
     public List<Path> writeTo(Path directory, String baseName) {
         return writeTo(directory, baseName, EntityFilter.ALL);
     }
 
     /**
-     * Writes the reports of the entities the filter includes (and the errors report) that have entries, as {@code
-     * <baseName>-<kind>.xlsx}: e.g. one set of files per team from one capture.
+     * Writes the reports of the entities the filter includes (and the errors) that have entries, in the formats of the
+     * configuration entry {@value #FORMATS} (default: {@code excel}): e.g. one set of files per team from one capture.
      */
     public List<Path> writeTo(Path directory, String baseName, EntityFilter filter) {
+        String formats = DeltabookConfig.value(FORMATS).orElse(ReportRenderers.DEFAULT);
+        return writeTo(directory, baseName, filter, Arrays.stream(formats.split(","))
+                .map(String::trim)
+                .filter(format -> !format.isEmpty())
+                .toArray(String[]::new));
+    }
+
+    /**
+     * Writes the reports of the entities the filter includes (and the errors) in the given formats: {@code excel}
+     * ({@code <baseName>-<kind>.xlsx}), {@code json} ({@code <baseName>.json}), {@code markdown} ({@code
+     * <baseName>.md}) or a custom renderer's.
+     *
+     * @return the written files, in the order of the formats
+     * @throws IllegalArgumentException for an unknown format
+     */
+    public List<Path> writeTo(Path directory, String baseName, EntityFilter filter, String... formats) {
+        ReportContent content = new ReportContent(
+                name, outcome.name(), full, diff(filter).orElse(null), errors, tags);
         List<Path> files = new ArrayList<>();
-        try {
-            Files.createDirectories(directory);
-            for (ReportKind kind : kinds(filter)) {
-                Path file = directory.resolve(fileName(baseName) + "-" + kind.id() + ".xlsx");
-                try (OutputStream out = Files.newOutputStream(file)) {
-                    write(kind, filter, out);
-                }
-                files.add(file);
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        for (String format : formats) {
+            files.addAll(ReportRenderers.named(format, renderers).write(content, directory, fileName(baseName)));
         }
         return files;
+    }
+
+    /** The renderers of the CDI container (besides the {@code ServiceLoader}'s); set by {@link ChangeReporting}. */
+    ChangeReport rendering(Iterable<? extends ReportRenderer> renderers) {
+        this.renderers = renderers;
+        return this;
     }
 
     @Override
